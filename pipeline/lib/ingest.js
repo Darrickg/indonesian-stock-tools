@@ -54,7 +54,15 @@ function compareCandidates(a, b) {
 
 async function syncSources(db, storage) {
   const entries = (await storage.listEntries()).filter((e) => e.dataset === "5pct");
-  const known = new Set((await db.query("select sha256 from source_files")).rows.map((r) => r.sha256));
+  const knownRows = (await db.query("select sha256, release, asset_name from source_files")).rows;
+  const known = new Set(knownRows.map((r) => r.sha256));
+  // Files re-archived under another name/location: follow them by checksum.
+  const where = new Map(knownRows.map((r) => [r.sha256, `${r.release}/${r.asset_name}`]));
+  for (const e of entries) {
+    if (where.has(e.sha256) && where.get(e.sha256) !== `${e.release}/${e.name}`) {
+      await db.query("update source_files set release = $2, asset_name = $3 where sha256 = $1", [e.sha256, e.release, e.name]);
+    }
+  }
   const fresh = entries.filter((e) => !known.has(e.sha256));
   await insertMany(
     db,
