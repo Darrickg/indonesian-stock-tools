@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+"use strict";
+
+// Pipeline entry point.
+//   node pipeline/run.js migrate
+//   node pipeline/run.js ingest [--from YYYY-MM-DD] [--max-days N]
+//   node pipeline/run.js status
+//
+// Env: SUPABASE_DB_URL (or "pglite" for an in-memory database), plus the
+// archive settings read by pipeline/lib/storage (ARCHIVE_BACKEND, ...).
+
+const { loadEnv } = require("./lib/env");
+const { connect } = require("./lib/db");
+const { migrate } = require("./lib/migrate");
+const { ingest } = require("./lib/ingest");
+const { createStorage } = require("./lib/storage");
+
+function arg(name) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+async function status(db) {
+  const q = async (sql) => (await db.query(sql)).rows;
+  const [days] = await q("select count(*) as n, min(report_date) as first, max(report_date) as last from report_days");
+  const files = await q("select status, count(*) as n from source_files group by 1 order by 1");
+  const rejected = await q(
+    "select report_date, asset_name, error from source_files where status = 'rejected' order by report_date desc limit 20",
+  );
+  const warnings = await q(
+    `select report_date, asset_name, checks->'warnings' as warnings from source_files
+     where status = 'ingested' and jsonb_array_length(coalesce(checks->'warnings', '[]'::jsonb)) > 0
+     order by report_date desc limit 20`,
+  );
+  return { days, files, rejected, warnings };
+}
+
+async function main() {
+  loadEnv();
+  const cmd = process.argv[2];
+  const db = await connect();
+  try {
+    if (cmd === "migrate") {
+      await migrate(db, console.log);
+    } else if (cmd === "ingest") {
+      const summary = await ingest({
+        db,
+        storage: createStorage(),
+        from: arg("--from") || null,
+        maxDays: arg("--max-days") ? Number(arg("--max-days")) : Infinity,
+      });
+      console.log(JSON.stringify(summary));
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        const fs = require("fs");
+        const lines = [`### Ingest`, `- days ingested: ${summary.days}`, `- events: ${summary.events}`,
+          `- flags: ${summary.flags}`, `- rejected files: ${summary.rejected}`];
+        for (const w of summary.warnings) {
+          lines.push(`- ⚠️ ${w.date} ${w.file}: ${w.warnings.join("; ")}`);
+        }
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+      }
+    } else if (cmd === "status") {
+      console.log(JSON.stringify(await status(db), null, 1));
+    } else {
+      console.error("usage: run.js migrate | ingest [--from DATE] [--max-days N] | status");
+      process.exitCode = 2;
+    }
+  } finally {
+    await db.close();
+  }
+}
+
+main().catch((err) => {
+  console.error(err.stack || err);
+  process.exitCode = 1;
+});

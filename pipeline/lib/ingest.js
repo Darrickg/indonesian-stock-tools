@@ -1,0 +1,620 @@
+"use strict";
+
+// Ingest archived 5% files into the database, one report day at a time, in
+// date order. For each day: pick the best file for that date, parse and
+// check it, resolve holder identities, record events, update the position
+// intervals, and compute flags.
+//
+// Re-runnable: files already ingested are skipped. If a file for an earlier
+// date arrives late (or a better file for an ingested date), everything from
+// that date on is rebuilt from the archive.
+
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const parser = require("../../fivepercent-parser.js");
+const { extractBuffer } = require("../../fivepercent.js");
+const { insertMany } = require("./db");
+const { migrate } = require("./migrate");
+const { classifyHolder } = require("./holders");
+const A = require("./analysis");
+
+const MIN_POSITIONS = 1000;
+const CONTINUITY_WARN = 0.05;
+
+function parserVersion() {
+  const hash = crypto.createHash("sha256");
+  for (const file of ["fivepercent-parser.js", "fivepercent-xlsx.js", "fivepercent.js"]) {
+    hash.update(fs.readFileSync(path.join(__dirname, "..", "..", file)));
+  }
+  return hash.digest("hex").slice(0, 12);
+}
+
+// IDX timestamps carry no zone; they are Jakarta time.
+function toTimestamp(value) {
+  if (!value) {
+    return null;
+  }
+  return /[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}+07:00`;
+}
+
+// Best file first: XLSX over PDF, then the latest published (corrections are
+// published later), then the latest archived.
+function compareCandidates(a, b) {
+  if (a.format !== b.format) {
+    return a.format === "xlsx" ? -1 : 1;
+  }
+  const pa = a.published_at ? new Date(a.published_at).getTime() : 0;
+  const pb = b.published_at ? new Date(b.published_at).getTime() : 0;
+  if (pa !== pb) {
+    return pb - pa;
+  }
+  return b.id - a.id;
+}
+
+async function syncSources(db, storage) {
+  const entries = (await storage.listEntries()).filter((e) => e.dataset === "5pct");
+  const known = new Set((await db.query("select sha256 from source_files")).rows.map((r) => r.sha256));
+  const fresh = entries.filter((e) => !known.has(e.sha256));
+  await insertMany(
+    db,
+    "source_files",
+    ["dataset", "release", "asset_name", "sha256", "size_bytes", "format", "source_url", "source_title",
+      "announcement_no", "published_at", "report_date", "prev_date", "archived_at"],
+    fresh.map((e) => [
+      e.dataset, e.release, e.name, e.sha256, e.size, e.format, (e.source_urls || [])[0] || null,
+      e.source_title || null, e.announcement_no || null, toTimestamp(e.published_at), e.report_date || null,
+      e.prev_date || null, e.archived_at || null,
+    ]),
+    "on conflict (sha256) do nothing",
+  );
+  return fresh.length;
+}
+
+async function rebuildFrom(db, date, log) {
+  log(`rebuilding history from ${date}`);
+  await db.tx(async (q) => {
+    await q.query("delete from flags where report_date >= $1", [date]);
+    await q.query("delete from events where report_date >= $1", [date]);
+    await q.query("delete from report_days where report_date >= $1", [date]);
+    await q.query("delete from positions where valid_from >= $1", [date]);
+    await q.query("update positions set valid_to = null where valid_to >= $1", [date]);
+    await q.query("delete from account_positions where valid_from >= $1", [date]);
+    await q.query("update account_positions set valid_to = null where valid_to >= $1", [date]);
+    await q.query("delete from holder_aliases where linked_on >= $1", [date]);
+    await q.query("delete from holder_names where first_seen >= $1", [date]);
+    await q.query(
+      "delete from holders h where first_seen >= $1 and not exists (select 1 from positions p where p.holder_id = h.id)",
+      [date],
+    );
+    await q.query(
+      `update source_files set status = 'pending', checks = null, error = null
+       where dataset = '5pct' and report_date >= $1 and status in ('ingested', 'superseded')`,
+      [date],
+    );
+  });
+}
+
+async function loadState(db) {
+  const state = {
+    holders: new Map(), // holder_key -> { id, name }
+    names: new Map(), // id -> display name
+    aliases: new Map(), // alias_key -> holder_id
+    openPos: new Map(), // "holder|ticker" -> { shares, pct, accounts, valid_from }
+    openAcc: new Map(), // "holder|ticker|account" -> { shares, valid_from }
+    lastHeld: new Map(), // "holder|ticker" -> last date held (exclusive)
+    days: [],
+    recent: [], // [{ date, events }] for the flag window
+    streaks: new Map(),
+  };
+  for (const r of (await db.query("select id, holder_key, display_name from holders")).rows) {
+    state.holders.set(r.holder_key, { id: r.id, name: r.display_name });
+    state.names.set(r.id, r.display_name);
+  }
+  for (const r of (await db.query("select alias_key, holder_id from holder_aliases")).rows) {
+    state.aliases.set(r.alias_key, r.holder_id);
+  }
+  for (const r of (await db.query(
+    "select holder_id, ticker, shares, pct, accounts, valid_from from positions where valid_to is null",
+  )).rows) {
+    state.openPos.set(`${r.holder_id}|${r.ticker}`, {
+      shares: r.shares, pct: r.pct, accounts: r.accounts, valid_from: r.valid_from,
+    });
+  }
+  for (const r of (await db.query(
+    "select holder_id, ticker, account, shares, valid_from from account_positions where valid_to is null",
+  )).rows) {
+    state.openAcc.set(`${r.holder_id}|${r.ticker}|${r.account}`, { shares: r.shares, valid_from: r.valid_from });
+  }
+  for (const r of (await db.query(
+    "select holder_id, ticker, max(valid_to) as last from positions where valid_to is not null group by 1, 2",
+  )).rows) {
+    state.lastHeld.set(`${r.holder_id}|${r.ticker}`, r.last);
+  }
+  state.days = (await db.query("select report_date from report_days order by 1")).rows.map((r) => r.report_date);
+
+  // Replay recent events to rebuild streaks and the flag window.
+  const since = state.days[Math.max(0, state.days.length - 40)];
+  if (since) {
+    const evs = (await db.query(
+      `select e.report_date, e.ticker, e.holder_id, e.kind, e.delta, h.display_name as holder_name
+       from events e join holders h on h.id = e.holder_id where e.report_date >= $1 order by e.report_date`,
+      [since],
+    )).rows;
+    const byDay = new Map();
+    for (const ev of evs) {
+      if (!byDay.has(ev.report_date)) {
+        byDay.set(ev.report_date, []);
+      }
+      byDay.get(ev.report_date).push(ev);
+    }
+    const idx = state.days.indexOf(since);
+    for (let i = idx; i < state.days.length; i += 1) {
+      const day = state.days[i];
+      const events = byDay.get(day) || [];
+      for (const ev of events) {
+        A.advanceStreak(state.streaks, ev, day, i > 0 ? state.days[i - 1] : null);
+      }
+      state.recent.push({ date: day, events });
+    }
+    state.recent = state.recent.slice(-(A.RULES.WINDOW_REPORT_DAYS - 1));
+  }
+  return state;
+}
+
+function mergeByHolder(resolved) {
+  const merged = new Map();
+  for (const p of resolved) {
+    const key = `${p.holder_id}|${p.ticker}`;
+    const m = merged.get(key);
+    if (!m) {
+      merged.set(key, { ...p, accounts: [...p.accounts], owner_names: [...p.owner_names] });
+      continue;
+    }
+    m.shares += p.shares;
+    m.change = m.change === null || p.change === null ? null : m.change + p.change;
+    m.pct = m.pct ?? p.pct;
+    m.pct_change = m.pct_change ?? p.pct_change;
+    m.accounts.push(...p.accounts);
+    m.owner_names.push(...p.owner_names.filter((n) => !m.owner_names.includes(n)));
+    m.country = m.country || p.country;
+  }
+  return [...merged.values()];
+}
+
+// Decide holder ids for today's positions. Unknown names are linked to an
+// existing holder when the numbers prove continuity (their "before" shares
+// equal exactly one holder who is missing today in the same ticker);
+// otherwise a new holder is created.
+function resolveHolders(state, positions, date) {
+  const resolved = [];
+  const unknown = [];
+  const present = new Set();
+  for (const p of positions) {
+    const id = state.aliases.get(p.owner_key) ?? (state.holders.get(p.owner_key) || {}).id;
+    if (id !== undefined) {
+      resolved.push({ ...p, holder_id: id });
+      present.add(`${id}|${p.ticker}`);
+    } else {
+      unknown.push(p);
+    }
+  }
+
+  const openByTicker = new Map();
+  for (const [key, open] of state.openPos) {
+    const [holderId, ticker] = key.split("|");
+    if (!openByTicker.has(ticker)) {
+      openByTicker.set(ticker, []);
+    }
+    openByTicker.get(ticker).push({ holderId: Number(holderId), open });
+  }
+
+  const links = [];
+  const creates = new Map(); // owner_key -> position (first seen)
+  const pendingNew = [];
+  for (const p of unknown) {
+    const before = p.change !== null && p.change !== undefined ? p.shares - p.change : null;
+    if (before && before > 0) {
+      const cands = (openByTicker.get(p.ticker) || []).filter(
+        (c) => c.open.shares === before && !present.has(`${c.holderId}|${p.ticker}`),
+      );
+      if (cands.length === 1) {
+        const holderId = cands[0].holderId;
+        state.aliases.set(p.owner_key, holderId);
+        links.push({ alias_key: p.owner_key, holder_id: holderId, ticker: p.ticker, name: p.owner, shares: before });
+        present.add(`${holderId}|${p.ticker}`);
+        resolved.push({ ...p, holder_id: holderId });
+        continue;
+      }
+    }
+    if (!creates.has(p.owner_key)) {
+      creates.set(p.owner_key, p);
+    }
+    pendingNew.push(p);
+  }
+  return { resolved, links, creates, pendingNew, date };
+}
+
+function checkFile(parsed, positions, state, minPositions) {
+  const errors = [];
+  if (!parsed.reportDate) {
+    errors.push("report date not found in file");
+  }
+  if (positions.length < minPositions) {
+    errors.push(`only ${positions.length} holder positions (expected at least ${minPositions})`);
+  }
+  const lastDay = state.days[state.days.length - 1];
+  if (parsed.reportDate && lastDay && parsed.reportDate <= lastDay) {
+    errors.push(`report date ${parsed.reportDate} is not after last ingested day ${lastDay}`);
+  }
+  if (parsed.prevDate && parsed.reportDate && parsed.prevDate >= parsed.reportDate) {
+    errors.push(`previous date ${parsed.prevDate} is not before report date ${parsed.reportDate}`);
+  }
+  return errors;
+}
+
+// Compare the file's own "before" numbers with our history. Only meaningful
+// when the file's previous date is the last day we ingested.
+function continuityCheck(state, merged) {
+  const lastDay = state.days[state.days.length - 1];
+  const result = { compared: 0, mismatched: 0, examples: [] };
+  for (const pos of merged) {
+    if (pos.change === null || pos.change === undefined) {
+      continue;
+    }
+    const before = pos.shares - pos.change;
+    const open = state.openPos.get(`${pos.holder_id}|${pos.ticker}`);
+    const ours = open ? open.shares : 0;
+    result.compared += 1;
+    if (before !== ours) {
+      result.mismatched += 1;
+      if (result.examples.length < 10) {
+        result.examples.push({ ticker: pos.ticker, holder: pos.owner, file_before: before, history: ours });
+      }
+    }
+  }
+  result.rate = result.compared ? Math.round((result.mismatched / result.compared) * 10000) / 10000 : 0;
+  result.since = lastDay || null;
+  return result;
+}
+
+async function applyDay(db, state, file, parsed, opts) {
+  const date = parsed.reportDate;
+  const prevDay = state.days.length ? state.days[state.days.length - 1] : null;
+  const positions = parser.buildPositions(parsed.rows, parsed.groupHints);
+
+  const errors = checkFile(parsed, positions, state, opts.minPositions);
+  if (errors.length) {
+    return { ok: false, errors };
+  }
+
+  const { resolved, links, creates, pendingNew } = resolveHolders(state, positions, date);
+  const checks = { positions: positions.length, rows: parsed.rows.length, tickers: new Set(positions.map((p) => p.ticker)).size,
+    prev_date: parsed.prevDate, prev_day_ingested: prevDay, new_holders: creates.size, linked_names: links.length, warnings: [] };
+  if (prevDay && parsed.prevDate && parsed.prevDate !== prevDay) {
+    checks.warnings.push(`file compares against ${parsed.prevDate} but the last ingested day is ${prevDay} (missing day?)`);
+  }
+
+  return db.tx(async (q) => {
+    // New holders first: everything else needs their ids.
+    const newRows = [...creates.values()];
+    if (newRows.length) {
+      for (let i = 0; i < newRows.length; i += 500) {
+        const part = newRows.slice(i, i + 500);
+        const params = [];
+        const values = part.map((p) => {
+          params.push(p.owner_key, p.owner, classifyHolder(p.owner), p.country || null, date, date);
+          const n = params.length;
+          return `($${n - 5},$${n - 4},$${n - 3},$${n - 2},$${n - 1},$${n})`;
+        });
+        const res = await q.query(
+          `insert into holders (holder_key, display_name, kind, country, first_seen, last_seen)
+           values ${values.join(",")} returning id, holder_key, display_name`,
+          params,
+        );
+        for (const r of res.rows) {
+          state.holders.set(r.holder_key, { id: r.id, name: r.display_name });
+          state.names.set(r.id, r.display_name);
+        }
+      }
+    }
+    const all = [...resolved, ...pendingNew.map((p) => ({ ...p, holder_id: state.holders.get(p.owner_key).id }))];
+    const merged = mergeByHolder(all);
+
+    if (prevDay && parsed.prevDate === prevDay) {
+      checks.continuity = continuityCheck(state, merged);
+      if (checks.continuity.rate > CONTINUITY_WARN) {
+        checks.warnings.push(`${(checks.continuity.rate * 100).toFixed(1)}% of holdings disagree with the previous day`);
+      }
+    }
+
+    if (links.length) {
+      await insertMany(q, "holder_aliases", ["alias_key", "holder_id", "reason", "linked_on", "detail"],
+        links.map((l) => [l.alias_key, l.holder_id, "continuity", date, JSON.stringify({ ticker: l.ticker, name: l.name, shares: l.shares })]),
+        "on conflict (alias_key) do nothing");
+    }
+
+    // Events.
+    const events = [];
+    const todayKeys = new Set();
+    for (const pos of merged) {
+      const key = `${pos.holder_id}|${pos.ticker}`;
+      todayKeys.add(key);
+      const ev = A.eventFor(pos, state.openPos.get(key));
+      if (ev) {
+        events.push({ ...ev, holder_name: state.names.get(pos.holder_id) });
+      }
+    }
+    for (const [key, open] of state.openPos) {
+      if (!todayKeys.has(key)) {
+        const [holderId, ticker] = key.split("|");
+        events.push({ ...A.vanishedEvent(Number(holderId), ticker, open), holder_name: state.names.get(Number(holderId)) });
+      }
+    }
+
+    // Position intervals.
+    const closePos = [];
+    const insertPos = [];
+    const nextOpen = new Map();
+    for (const pos of merged) {
+      if (pos.shares <= 0) {
+        continue;
+      }
+      const key = `${pos.holder_id}|${pos.ticker}`;
+      const pct = A.round4(pos.pct);
+      const open = state.openPos.get(key);
+      if (open && open.shares === pos.shares && open.pct === pct && open.accounts === pos.accounts.length) {
+        nextOpen.set(key, open);
+        continue;
+      }
+      if (open) {
+        closePos.push([pos.holder_id, pos.ticker, open.valid_from]);
+      }
+      insertPos.push([pos.holder_id, pos.ticker, date, pos.shares, pct, pos.accounts.length]);
+      nextOpen.set(key, { shares: pos.shares, pct, accounts: pos.accounts.length, valid_from: date });
+    }
+    for (const [key, open] of state.openPos) {
+      if (!nextOpen.has(key)) {
+        const [holderId, ticker] = key.split("|");
+        closePos.push([Number(holderId), ticker, open.valid_from]);
+      }
+    }
+
+    const accToday = new Map();
+    for (const pos of merged) {
+      for (const acc of pos.accounts) {
+        if (acc.shares > 0) {
+          const key = `${pos.holder_id}|${pos.ticker}|${acc.sekuritas}`;
+          accToday.set(key, (accToday.get(key) || 0) + acc.shares);
+        }
+      }
+    }
+    const closeAcc = [];
+    const insertAcc = [];
+    const nextAcc = new Map();
+    for (const [key, shares] of accToday) {
+      const open = state.openAcc.get(key);
+      if (open && open.shares === shares) {
+        nextAcc.set(key, open);
+        continue;
+      }
+      const [holderId, ticker, account] = key.split("|");
+      if (open) {
+        closeAcc.push([Number(holderId), ticker, account, open.valid_from]);
+      }
+      insertAcc.push([Number(holderId), ticker, account, date, shares]);
+      nextAcc.set(key, { shares, valid_from: date });
+    }
+    for (const [key, open] of state.openAcc) {
+      if (!nextAcc.has(key)) {
+        const [holderId, ticker, account] = key.split("|");
+        closeAcc.push([Number(holderId), ticker, account, open.valid_from]);
+      }
+    }
+
+    if (closePos.length) {
+      await q.query(
+        `update positions p set valid_to = $1
+         from unnest($2::bigint[], $3::text[], $4::date[]) as c(h, t, f)
+         where p.holder_id = c.h and p.ticker = c.t and p.valid_from = c.f and p.valid_to is null`,
+        [date, closePos.map((c) => c[0]), closePos.map((c) => c[1]), closePos.map((c) => c[2])],
+      );
+    }
+    await insertMany(q, "positions", ["holder_id", "ticker", "valid_from", "shares", "pct", "accounts"], insertPos);
+    if (closeAcc.length) {
+      await q.query(
+        `update account_positions p set valid_to = $1
+         from unnest($2::bigint[], $3::text[], $4::text[], $5::date[]) as c(h, t, a, f)
+         where p.holder_id = c.h and p.ticker = c.t and p.account = c.a and p.valid_from = c.f and p.valid_to is null`,
+        [date, closeAcc.map((c) => c[0]), closeAcc.map((c) => c[1]), closeAcc.map((c) => c[2]), closeAcc.map((c) => c[3])],
+      );
+    }
+    await insertMany(q, "account_positions", ["holder_id", "ticker", "account", "valid_from", "shares"], insertAcc);
+
+    // Flags (uses history before today's update of lastHeld).
+    const window = state.recent.flatMap((d) => d.events);
+    // Streaks only continue across consecutive files (no missing day between).
+    const flags = A.computeFlags({
+      date,
+      prevDay: parsed.prevDate === prevDay ? prevDay : null,
+      events,
+      lastHeld: (holderId, ticker) => state.lastHeld.get(`${holderId}|${ticker}`) || null,
+      streaks: state.streaks,
+      window,
+    });
+
+    await insertMany(q, "events",
+      ["report_date", "prev_date", "ticker", "holder_id", "kind", "shares_before", "shares_after", "delta",
+        "pct_before", "pct_after", "moved", "implied_outstanding", "note"],
+      events.map((e) => [date, parsed.prevDate, e.ticker, e.holder_id, e.kind, e.shares_before, e.shares_after, e.delta,
+        e.pct_before, e.pct_after, e.moved, e.implied_outstanding, e.note]));
+    await insertMany(q, "flags", ["report_date", "rule", "severity", "ticker", "holder_id", "title", "detail"],
+      flags.map((f) => [date, f.rule, f.severity, f.ticker, f.holder_id, f.title, JSON.stringify(f.detail || {})]),
+      "on conflict do nothing");
+
+    // Holder bookkeeping.
+    const ids = [...new Set(merged.filter((p) => p.shares > 0).map((p) => p.holder_id))];
+    await q.query("update holders set last_seen = $1 where id = any($2::bigint[]) and (last_seen is null or last_seen < $1)", [date, ids]);
+    const nameRows = [];
+    const seenNames = new Set();
+    for (const pos of merged) {
+      for (const name of pos.owner_names) {
+        const k = `${pos.holder_id}|${name}`;
+        if (!seenNames.has(k)) {
+          seenNames.add(k);
+          nameRows.push([pos.holder_id, name, date, date]);
+        }
+      }
+    }
+    await insertMany(q, "holder_names", ["holder_id", "name", "first_seen", "last_seen"], nameRows,
+      "on conflict (holder_id, name) do update set last_seen = excluded.last_seen");
+
+    await q.query(
+      `insert into report_days (report_date, prev_date, source_file_id, holders, positions, tickers, events, flags)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [date, parsed.prevDate, file.id, ids.length, merged.filter((p) => p.shares > 0).length, checks.tickers, events.length, flags.length],
+    );
+    await q.query(
+      `update source_files set status = 'ingested', checks = $2, error = null, parser_version = $3,
+         ingested_at = now(), report_date = $4, prev_date = $5 where id = $1`,
+      [file.id, JSON.stringify(checks), opts.parserVersion, date, parsed.prevDate],
+    );
+
+    // Commit succeeded below; update in-memory state.
+    for (const [key] of state.openPos) {
+      if (!nextOpen.has(key)) {
+        state.lastHeld.set(key, date);
+      }
+    }
+    state.openPos = nextOpen;
+    state.openAcc = nextAcc;
+    state.days.push(date);
+    state.recent.push({ date, events });
+    state.recent = state.recent.slice(-(A.RULES.WINDOW_REPORT_DAYS - 1));
+    return { ok: true, events: events.length, flags: flags.length, checks };
+  });
+}
+
+async function parseFile(storage, file) {
+  const buffer = await storage.read({ release: file.release, name: file.asset_name });
+  return extractBuffer(buffer, file.format);
+}
+
+async function ingest({ db, storage, log = console.log, from = null, maxDays = Infinity, minPositions = MIN_POSITIONS }) {
+  await migrate(db, log);
+  const version = parserVersion();
+  const added = await syncSources(db, storage);
+  log(`archive sync: ${added} new 5% files`);
+
+  // Files rejected by an older parser get another chance.
+  await db.query(
+    `update source_files set status = 'pending', error = null
+     where dataset = '5pct' and status = 'rejected' and coalesce(parser_version, '') <> $1`,
+    [version],
+  );
+
+  // Files archived without a date (parse failed then) need one now.
+  const parsedCache = new Map();
+  for (const f of (await db.query(
+    "select * from source_files where dataset = '5pct' and status = 'pending' and report_date is null",
+  )).rows) {
+    try {
+      const parsed = await parseFile(storage, f);
+      if (!parsed.reportDate) {
+        throw new Error("report date not found in file");
+      }
+      parsedCache.set(f.id, parsed);
+      await db.query("update source_files set report_date = $2, prev_date = $3 where id = $1", [f.id, parsed.reportDate, parsed.prevDate]);
+    } catch (err) {
+      await db.query("update source_files set status = 'rejected', error = $2, parser_version = $3 where id = $1",
+        [f.id, String(err.message || err).slice(0, 500), version]);
+      log(`rejected ${f.asset_name}: ${err.message}`);
+    }
+  }
+
+  // Does anything new land on or before days we already have?
+  const ingestedDays = new Map(
+    (await db.query(
+      "select r.report_date, f.* from report_days r join source_files f on f.id = r.source_file_id",
+    )).rows.map((r) => [r.report_date, r]),
+  );
+  const lastDay = [...ingestedDays.keys()].sort().pop() || null;
+  const pending = (await db.query(
+    "select * from source_files where dataset = '5pct' and status = 'pending' and report_date is not null",
+  )).rows;
+  let rebuild = from;
+  for (const f of pending) {
+    const current = ingestedDays.get(f.report_date);
+    const needs = current ? compareCandidates(f, current) < 0 : lastDay && f.report_date < lastDay;
+    if (needs && (!rebuild || f.report_date < rebuild)) {
+      rebuild = f.report_date;
+    }
+  }
+  if (rebuild) {
+    await rebuildFrom(db, rebuild, log);
+  }
+  // Pending files for days that stay as they are lose to the ingested file.
+  await db.query(
+    `update source_files f set status = 'superseded' where dataset = '5pct' and status = 'pending'
+     and exists (select 1 from report_days r where r.report_date = f.report_date)`,
+  );
+
+  const state = await loadState(db);
+  const candidates = (await db.query(
+    `select * from source_files where dataset = '5pct' and status = 'pending' and report_date is not null
+     order by report_date`,
+  )).rows;
+  const byDate = new Map();
+  for (const f of candidates) {
+    if (!byDate.has(f.report_date)) {
+      byDate.set(f.report_date, []);
+    }
+    byDate.get(f.report_date).push(f);
+  }
+
+  const summary = { days: 0, events: 0, flags: 0, rejected: 0, warnings: [] };
+  for (const date of [...byDate.keys()].sort()) {
+    if (summary.days >= maxDays) {
+      break;
+    }
+    const files = byDate.get(date).sort(compareCandidates);
+    let done = false;
+    for (const file of files) {
+      if (done) {
+        await db.query("update source_files set status = 'superseded' where id = $1", [file.id]);
+        continue;
+      }
+      let parsed = parsedCache.get(file.id);
+      let result;
+      try {
+        parsed = parsed || (await parseFile(storage, file));
+        result = await applyDay(db, state, file, parsed, { minPositions, parserVersion: version });
+      } catch (err) {
+        result = { ok: false, errors: [String(err.message || err)] };
+        if (!/parse|schema|header|table|PDF|XLSX|report date|Invalid/i.test(result.errors[0])) {
+          throw err; // database/network problems should stop the run
+        }
+      }
+      if (result.ok) {
+        done = true;
+        summary.days += 1;
+        summary.events += result.events;
+        summary.flags += result.flags;
+        if (result.checks.warnings.length) {
+          summary.warnings.push({ date, file: file.asset_name, warnings: result.checks.warnings });
+        }
+        log(`${date} ${file.asset_name}: ${result.events} events, ${result.flags} flags${result.checks.warnings.length ? ` [${result.checks.warnings.join("; ")}]` : ""}`);
+      } else {
+        summary.rejected += 1;
+        await db.query(
+          "update source_files set status = 'rejected', error = $2, parser_version = $3 where id = $1",
+          [file.id, result.errors.join("; ").slice(0, 500), version],
+        );
+        log(`${date} ${file.asset_name}: REJECTED ${result.errors.join("; ")}`);
+      }
+    }
+  }
+  return summary;
+}
+
+module.exports = { compareCandidates, ingest, parserVersion, toTimestamp };
