@@ -33,7 +33,7 @@ const expected = {
       rows: 133,
       tickers: 47,
       changed_rows: 75,
-      total_rows: 3043,
+      total_rows: 3052,
     },
     verify(payload) {
       const asli = findGroup(payload, "ASLI", "PT WAHANA KONSTRUKSI MANDIRI");

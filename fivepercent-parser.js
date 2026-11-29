@@ -747,8 +747,15 @@ function storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChan
 
 function rowsFromLines(lines, state) {
   const out = [];
-  const schemas = discoverHeaderSchemas(lines);
+  let schemas = discoverHeaderSchemas(lines);
   state.schemaCount += schemas.length;
+  if (schemas.length) {
+    state.lastPageSchema = schemas[schemas.length - 1];
+  } else if (state.lastPageSchema) {
+    // Some reports print the column header only on the first data page;
+    // continuation pages reuse that page's column layout.
+    schemas = [{ ...state.lastPageSchema, extraLines: undefined, dataStart: 0, dataEnd: lines.length }];
+  }
 
   for (const schema of schemas) {
     const schemaLines = [...(schema.extraLines || []), ...lines.slice(schema.dataStart, schema.dataEnd)];
@@ -770,7 +777,9 @@ function rowsFromLines(lines, state) {
         continue;
       }
 
-      const rawTicker = norm(cells.ticker || "");
+      // On tightly spaced pages the block number ("No") lands in the ticker
+      // column ("4 ABBA"); keep just the code.
+      const rawTicker = norm(cells.ticker || "").replace(/^\d+\s+(?=[A-Z]{4}$)/, "");
       let ticker = "";
       if (looksLikeTicker(rawTicker)) {
         ticker = rawTicker;
@@ -1743,6 +1752,7 @@ function createParserState() {
     schemaCount: 0,
     dateTexts: [],
     emitenByTicker: new Map(),
+    lastPageSchema: null,
   };
 }
 
