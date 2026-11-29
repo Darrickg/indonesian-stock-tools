@@ -85,7 +85,7 @@ function eventFor(pos, open) {
 
 // A holder that was on yesterday's list and is missing today dropped below 5%
 // (or sold out) without an explicit row.
-function vanishedEvent(holderId, ticker, open) {
+function vanishedEvent(holderId, ticker, open, lastSeen = null) {
   return {
     ticker,
     holder_id: holderId,
@@ -97,7 +97,7 @@ function vanishedEvent(holderId, ticker, open) {
     pct_after: null,
     moved: null,
     implied_outstanding: impliedOutstanding(open.shares, open.pct),
-    note: "left the 5% list; remaining holding not reported",
+    note: `left the 5% list${lastSeen ? ` (last listed ${lastSeen})` : ""}; remaining holding not reported`,
   };
 }
 

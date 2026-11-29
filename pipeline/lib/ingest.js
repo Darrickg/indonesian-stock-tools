@@ -21,6 +21,10 @@ const A = require("./analysis");
 
 const MIN_POSITIONS = 1000;
 const CONTINUITY_WARN = 0.05;
+// A holding missing from a report without an explicit sell-out row stays open
+// until it has been missing from this many consecutive reports (PDF parse
+// glitches make holders flicker for 1-3 days; ~70% of such gaps close).
+const VANISH_GRACE_DAYS = 3;
 
 function parserVersion() {
   const hash = crypto.createHash("sha256");
@@ -87,6 +91,11 @@ async function rebuildFrom(db, date, log) {
     await q.query("delete from report_days where report_date >= $1", [date]);
     await q.query("delete from positions where valid_from >= $1", [date]);
     await q.query("update positions set valid_to = null where valid_to >= $1", [date]);
+    await q.query(
+      `update positions set last_seen = (select max(report_date) from report_days)
+       where valid_to is null and (last_seen is null or last_seen >= $1)`,
+      [date],
+    );
     await q.query("delete from account_positions where valid_from >= $1", [date]);
     await q.query("update account_positions set valid_to = null where valid_to >= $1", [date]);
     await q.query("delete from holder_aliases where linked_on >= $1", [date]);
@@ -107,6 +116,8 @@ async function loadState(db) {
   const state = {
     holders: new Map(), // holder_key -> { id, name }
     names: new Map(), // id -> display name
+    keys: new Map(), // id -> holder_key
+    lastSeen: new Map(), // "holder|ticker" -> last report day the holding was listed
     aliases: new Map(), // alias_key -> holder_id
     openPos: new Map(), // "holder|ticker" -> { shares, pct, accounts, valid_from }
     openAcc: new Map(), // "holder|ticker|account" -> { shares, valid_from }
@@ -118,16 +129,18 @@ async function loadState(db) {
   for (const r of (await db.query("select id, holder_key, display_name from holders")).rows) {
     state.holders.set(r.holder_key, { id: r.id, name: r.display_name });
     state.names.set(r.id, r.display_name);
+    state.keys.set(r.id, r.holder_key);
   }
   for (const r of (await db.query("select alias_key, holder_id from holder_aliases")).rows) {
     state.aliases.set(r.alias_key, r.holder_id);
   }
   for (const r of (await db.query(
-    "select holder_id, ticker, shares, pct, accounts, valid_from from positions where valid_to is null",
+    "select holder_id, ticker, shares, pct, accounts, valid_from, last_seen from positions where valid_to is null",
   )).rows) {
     state.openPos.set(`${r.holder_id}|${r.ticker}`, {
       shares: r.shares, pct: r.pct, accounts: r.accounts, valid_from: r.valid_from,
     });
+    state.lastSeen.set(`${r.holder_id}|${r.ticker}`, r.last_seen || r.valid_from);
   }
   for (const r of (await db.query(
     "select holder_id, ticker, account, shares, valid_from from account_positions where valid_to is null",
@@ -235,6 +248,23 @@ function resolveHolders(state, positions, date) {
         continue;
       }
     }
+    // A name that fuses another owner's text with this ticker's holder
+    // ("BEYOND MEDIA SANDIANA SOEMARKO") is that holder when exactly one holder
+    // of the ticker has all its name tokens inside it.
+    const tokens = new Set(p.owner_key.split(" "));
+    const contained = [...new Set((openByTicker.get(p.ticker) || []).map((c) => c.holderId))].filter((id) => {
+      const key = state.keys.get(id) || "";
+      const parts = key.split(" ").filter(Boolean);
+      return parts.length >= 2 && key !== p.owner_key && parts.every((t) => tokens.has(t));
+    });
+    if (contained.length === 1) {
+      const holderId = contained[0];
+      state.aliases.set(p.owner_key, holderId);
+      links.push({ alias_key: p.owner_key, holder_id: holderId, ticker: p.ticker, name: p.owner, shares: null });
+      present.add(`${holderId}|${p.ticker}`);
+      resolved.push({ ...p, holder_id: holderId });
+      continue;
+    }
     if (!creates.has(p.owner_key)) {
       creates.set(p.owner_key, p);
     }
@@ -340,6 +370,7 @@ async function applyDay(db, state, file, parsed, opts) {
         for (const r of res.rows) {
           state.holders.set(r.holder_key, { id: r.id, name: r.display_name });
           state.names.set(r.id, r.display_name);
+          state.keys.set(r.id, r.holder_key);
         }
       }
     }
@@ -370,11 +401,23 @@ async function applyDay(db, state, file, parsed, opts) {
         events.push({ ...ev, holder_name: state.names.get(pos.holder_id) });
       }
     }
+    // Holdings missing today without a sell-out row: keep them open for a few
+    // reports; after that, close them as of the first report they were missing.
+    const graceKeep = new Set();
+    const vanishClose = new Map();
     for (const [key, open] of state.openPos) {
-      if (!todayKeys.has(key)) {
-        const [holderId, ticker] = key.split("|");
-        events.push({ ...A.vanishedEvent(Number(holderId), ticker, open), holder_name: state.names.get(Number(holderId)) });
+      if (todayKeys.has(key)) {
+        continue;
       }
+      const seen = state.lastSeen.get(key) || open.valid_from;
+      const missedBefore = state.days.filter((d) => d > seen);
+      if (missedBefore.length + 1 < VANISH_GRACE_DAYS) {
+        graceKeep.add(key);
+        continue;
+      }
+      vanishClose.set(key, missedBefore.length ? missedBefore[0] : date);
+      const [holderId, ticker] = key.split("|");
+      events.push({ ...A.vanishedEvent(Number(holderId), ticker, open, seen), holder_name: state.names.get(Number(holderId)) });
     }
 
     A.markCorporateActions(events);
@@ -395,16 +438,21 @@ async function applyDay(db, state, file, parsed, opts) {
         continue;
       }
       if (open) {
-        closePos.push([pos.holder_id, pos.ticker, open.valid_from]);
+        closePos.push([pos.holder_id, pos.ticker, open.valid_from, date]);
       }
-      insertPos.push([pos.holder_id, pos.ticker, date, pos.shares, pct, pos.accounts.length]);
+      insertPos.push([pos.holder_id, pos.ticker, date, pos.shares, pct, pos.accounts.length, date]);
       nextOpen.set(key, { shares: pos.shares, pct, accounts: pos.accounts.length, valid_from: date });
     }
     for (const [key, open] of state.openPos) {
-      if (!nextOpen.has(key)) {
-        const [holderId, ticker] = key.split("|");
-        closePos.push([Number(holderId), ticker, open.valid_from]);
+      if (nextOpen.has(key)) {
+        continue;
       }
+      if (graceKeep.has(key)) {
+        nextOpen.set(key, open);
+        continue;
+      }
+      const [holderId, ticker] = key.split("|");
+      closePos.push([Number(holderId), ticker, open.valid_from, vanishClose.get(key) || date]);
     }
 
     const accToday = new Map();
@@ -427,33 +475,47 @@ async function applyDay(db, state, file, parsed, opts) {
       }
       const [holderId, ticker, account] = key.split("|");
       if (open) {
-        closeAcc.push([Number(holderId), ticker, account, open.valid_from]);
+        closeAcc.push([Number(holderId), ticker, account, open.valid_from, date]);
       }
       insertAcc.push([Number(holderId), ticker, account, date, shares]);
       nextAcc.set(key, { shares, valid_from: date });
     }
     for (const [key, open] of state.openAcc) {
-      if (!nextAcc.has(key)) {
-        const [holderId, ticker, account] = key.split("|");
-        closeAcc.push([Number(holderId), ticker, account, open.valid_from]);
+      if (nextAcc.has(key)) {
+        continue;
       }
+      const [holderId, ticker, account] = key.split("|");
+      const posKey = `${holderId}|${ticker}`;
+      if (graceKeep.has(posKey)) {
+        nextAcc.set(key, open);
+        continue;
+      }
+      closeAcc.push([Number(holderId), ticker, account, open.valid_from, vanishClose.get(posKey) || date]);
     }
 
     if (closePos.length) {
       await q.query(
-        `update positions p set valid_to = $1
-         from unnest($2::bigint[], $3::text[], $4::date[]) as c(h, t, f)
+        `update positions p set valid_to = c.d
+         from unnest($1::bigint[], $2::text[], $3::date[], $4::date[]) as c(h, t, f, d)
          where p.holder_id = c.h and p.ticker = c.t and p.valid_from = c.f and p.valid_to is null`,
-        [date, closePos.map((c) => c[0]), closePos.map((c) => c[1]), closePos.map((c) => c[2])],
+        [closePos.map((c) => c[0]), closePos.map((c) => c[1]), closePos.map((c) => c[2]), closePos.map((c) => c[3])],
       );
     }
-    await insertMany(q, "positions", ["holder_id", "ticker", "valid_from", "shares", "pct", "accounts"], insertPos);
+    await insertMany(q, "positions", ["holder_id", "ticker", "valid_from", "shares", "pct", "accounts", "last_seen"], insertPos);
+    const listed = merged.filter((p) => p.shares > 0);
+    if (listed.length) {
+      await q.query(
+        `update positions p set last_seen = $1 from unnest($2::bigint[], $3::text[]) as c(h, t)
+         where p.holder_id = c.h and p.ticker = c.t and p.valid_to is null`,
+        [date, listed.map((p) => p.holder_id), listed.map((p) => p.ticker)],
+      );
+    }
     if (closeAcc.length) {
       await q.query(
-        `update account_positions p set valid_to = $1
-         from unnest($2::bigint[], $3::text[], $4::text[], $5::date[]) as c(h, t, a, f)
+        `update account_positions p set valid_to = c.d
+         from unnest($1::bigint[], $2::text[], $3::text[], $4::date[], $5::date[]) as c(h, t, a, f, d)
          where p.holder_id = c.h and p.ticker = c.t and p.account = c.a and p.valid_from = c.f and p.valid_to is null`,
-        [date, closeAcc.map((c) => c[0]), closeAcc.map((c) => c[1]), closeAcc.map((c) => c[2]), closeAcc.map((c) => c[3])],
+        [closeAcc.map((c) => c[0]), closeAcc.map((c) => c[1]), closeAcc.map((c) => c[2]), closeAcc.map((c) => c[3]), closeAcc.map((c) => c[4])],
       );
     }
     await insertMany(q, "account_positions", ["holder_id", "ticker", "account", "valid_from", "shares"], insertAcc);
@@ -522,8 +584,12 @@ async function applyDay(db, state, file, parsed, opts) {
     // Commit succeeded below; update in-memory state.
     for (const [key] of state.openPos) {
       if (!nextOpen.has(key)) {
-        state.lastHeld.set(key, date);
+        state.lastHeld.set(key, vanishClose.get(key) || date);
+        state.lastSeen.delete(key);
       }
+    }
+    for (const p of listed) {
+      state.lastSeen.set(`${p.holder_id}|${p.ticker}`, date);
     }
     state.openPos = nextOpen;
     state.openAcc = nextAcc;
