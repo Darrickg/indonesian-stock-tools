@@ -1,11 +1,11 @@
 {
   "name": "indonesian-stock-tools",
   "version": "1.0.0",
-  "description": "This repository consists of automation tools for me to analyize Indonesian stocks. It's also published on GitHub pages for anyone to use. Right now it only has a parser for IDX's 5% Ownership Docuemnt, but I plan to add more things in the future.",
+  "description": "Indonesian stock tools: IDX 5% ownership parser (static site) and the whale-tracker pipeline (daily fetch, archive, Supabase history, flags).",
   "main": "app.js",
   "scripts": {
-    "check": "node --check app.js && node --check parser-worker.js && node --check fivepercent-parser.js && node --check fivepercent-xlsx.js && node --check fivepercent.js",
-    "test": "npm run check && node tests/fivepercent-regression.test.js"
+    "check": "node --check app.js && node --check parser-worker.js && node --check fivepercent-parser.js && node --check fivepercent-xlsx.js && node --check fivepercent.js && node --check pipeline/run.js && node --check pipeline/archive.js && node --check pipeline/report-issue.js",
+    "test": "npm run check && node tests/fivepercent-regression.test.js && node --test tests/pipeline/"
   },
   "keywords": [],
   "author": "",

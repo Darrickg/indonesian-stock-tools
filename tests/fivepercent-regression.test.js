@@ -342,6 +342,12 @@ async function main() {
   for (const name of files) {
     const result = await extractPayload(path.join(documentsDir, name));
     validatePayload(name, result.payload);
+    assert(/^\d{4}-\d{2}-\d{2}$/.test(result.reportDate || ""), `${name}: report date not detected`);
+    assert(result.prevDate && result.prevDate < result.reportDate, `${name}: previous date not detected`);
+    const datedName = /peng-(\d{4}-\d{2}-\d{2})-/.exec(name);
+    if (datedName) {
+      assert.strictEqual(result.reportDate, datedName[1], `${name}: report date`);
+    }
 
     const fixture = expected[name];
     if (fixture) {

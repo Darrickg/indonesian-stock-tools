@@ -1,0 +1,108 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert");
+const A = require("../../pipeline/lib/analysis");
+
+const pos = (over) => ({
+  ticker: "ABCD", holder_id: 1, shares: 1000, change: 0, pct: 10, pct_change: 0,
+  accounts: [{ sekuritas: "X", shares: 1000, change: 0 }], ...over,
+});
+
+test("eventFor classifies buys, sells, new holders, exits and shuffles", () => {
+  assert.strictEqual(A.eventFor(pos({}), { shares: 1000, pct: 10 }), null);
+
+  const buy = A.eventFor(pos({ shares: 1200, change: 200, pct: 12, pct_change: 2 }), { shares: 1000, pct: 10 });
+  assert.strictEqual(buy.kind, "buy");
+  assert.strictEqual(buy.delta, 200);
+  assert.strictEqual(buy.shares_before, 1000);
+  assert.strictEqual(buy.pct_before, 10);
+  assert.strictEqual(buy.implied_outstanding, 10000);
+
+  const sell = A.eventFor(pos({ shares: 800, change: -200 }), { shares: 1000, pct: 10 });
+  assert.strictEqual(sell.kind, "sell");
+
+  const fresh = A.eventFor(pos({ shares: 600, change: 600, pct: 6, pct_change: null }), undefined);
+  assert.strictEqual(fresh.kind, "new");
+  assert.strictEqual(fresh.shares_before, 0);
+
+  const exit = A.eventFor(pos({ shares: 0, change: -1000, pct: null }), { shares: 1000, pct: 10 });
+  assert.strictEqual(exit.kind, "exit");
+  assert.strictEqual(exit.pct_after, 0);
+
+  const shuffle = A.eventFor(
+    pos({ accounts: [{ sekuritas: "X", shares: 0, change: -500 }, { sekuritas: "Y", shares: 1000, change: 500 }] }),
+    { shares: 1000, pct: 10 },
+  );
+  assert.strictEqual(shuffle.kind, "shuffle");
+  assert.strictEqual(shuffle.moved, 500);
+});
+
+test("eventFor falls back to history when the file has no change column value", () => {
+  const ev = A.eventFor(pos({ shares: 1500, change: null }), { shares: 1000, pct: 10 });
+  assert.strictEqual(ev.kind, "buy");
+  assert.strictEqual(ev.delta, 500);
+});
+
+test("vanishedEvent records an exit with unknown remaining holding", () => {
+  const ev = A.vanishedEvent(7, "WXYZ", { shares: 5000, pct: 5.1 });
+  assert.strictEqual(ev.kind, "exit");
+  assert.strictEqual(ev.delta, null);
+  assert.match(ev.note, /left the 5% list/);
+});
+
+function flagsFor(events, opts = {}) {
+  return A.computeFlags({
+    date: opts.date || "2026-11-26",
+    prevDay: opts.prevDay === undefined ? "2026-11-25" : opts.prevDay,
+    events,
+    lastHeld: opts.lastHeld || (() => null),
+    streaks: opts.streaks || new Map(),
+    window: opts.window || [],
+  });
+}
+
+const ev = (over) => ({
+  ticker: "ABCD", holder_id: 1, holder_name: "PT A", kind: "buy", shares_before: 1000, shares_after: 1100,
+  delta: 100, pct_before: 10, pct_after: 11, implied_outstanding: 10000, moved: null, ...over,
+});
+
+test("new_whale respects the 90-day lookback", () => {
+  const fresh = ev({ kind: "new", shares_before: 0, pct_before: 0, pct_after: 6, delta: 600 });
+  assert.ok(flagsFor([fresh]).some((f) => f.rule === "new_whale"));
+  assert.ok(!flagsFor([fresh], { lastHeld: () => "2026-10-01" }).some((f) => f.rule === "new_whale"));
+  assert.ok(flagsFor([fresh], { lastHeld: () => "2026-01-01" }).some((f) => f.rule === "new_whale"));
+});
+
+test("streaks flag at 3, 5, 10 consecutive reports and need consecutive days", () => {
+  const streaks = new Map();
+  const days = ["2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26"];
+  const counts = days.map((date, i) =>
+    flagsFor([ev({ delta: 10, pct_before: 10, pct_after: 10.01 })], { date, prevDay: i ? days[i - 1] : null, streaks })
+      .filter((f) => f.rule === "buy_streak").length);
+  assert.deepStrictEqual(counts, [0, 0, 1, 0, 1]);
+  assert.strictEqual(streaks.get("1|ABCD").length, 5);
+
+  // A gap (prevDay not the streak's last day) restarts the streak.
+  flagsFor([ev({})], { date: "2026-12-01", prevDay: "2026-11-30", streaks });
+  assert.strictEqual(streaks.get("1|ABCD").length, 1);
+  assert.ok(A.isStreakMilestone(15) && !A.isStreakMilestone(4) && !A.isStreakMilestone(12));
+});
+
+test("big_move and shuffle thresholds", () => {
+  assert.ok(flagsFor([ev({ pct_before: 10, pct_after: 11.5, delta: 150 })]).some((f) => f.rule === "big_move" && f.severity === "notable"));
+  assert.ok(flagsFor([ev({ pct_before: 10, pct_after: 16, delta: 600 })]).some((f) => f.rule === "big_move" && f.severity === "high"));
+  assert.ok(!flagsFor([ev({ pct_before: 10, pct_after: 10.2, delta: 20 })]).some((f) => f.rule === "big_move"));
+  const sh = ev({ kind: "shuffle", delta: 0, moved: 100, pct_before: 10, pct_after: 10 });
+  assert.ok(flagsFor([sh]).some((f) => f.rule === "shuffle"));
+  assert.ok(!flagsFor([{ ...sh, moved: 10 }]).some((f) => f.rule === "shuffle"));
+});
+
+test("crowd needs 3 holders moving the same way, spree needs 3 tickers", () => {
+  const window = [ev({ holder_id: 2, holder_name: "B" }), ev({ holder_id: 3, holder_name: "C" })];
+  assert.ok(flagsFor([ev({})], { window }).some((f) => f.rule === "crowd_buy" && f.ticker === "ABCD"));
+  assert.ok(!flagsFor([ev({})], { window: window.slice(0, 1) }).some((f) => f.rule === "crowd_buy"));
+
+  const spreeWindow = [ev({ ticker: "EFGH" }), ev({ ticker: "IJKL", kind: "sell", delta: -5 })];
+  assert.ok(flagsFor([ev({})], { window: spreeWindow }).some((f) => f.rule === "spree" && f.holder_id === 1));
+});
