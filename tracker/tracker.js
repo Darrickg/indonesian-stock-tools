@@ -12,7 +12,7 @@
       eyebrow: "Indonesia Stock Tools", langLabel: "Language", title: "IDX Whale Tracker",
       subtitle: "Every trading day: who crossed 5%, who left, and who keeps buying or selling.",
       navFeed: "Daily feed", navFlags: "Flags", navReader: "5% file reader",
-      searchPlaceholder: "Ticker or holder name", disclaimerTitle: "Disclaimer",
+      searchPlaceholder: "Ticker, company or holder", disclaimerTitle: "Disclaimer",
       disclaimer: 'Built from KSEI/IDX "holders above 5%" reports. Names are matched automatically and may be wrong; percentages and changes are as reported and can contain errors. Not investment advice.',
       builtBy: "Built by", loading: "Loading…", error: "Could not load data.", empty: "Nothing here yet.",
       noData: "No report days have been ingested yet.", dataThrough: "data through",
@@ -38,7 +38,7 @@
       eyebrow: "Indonesia Stock Tools", langLabel: "Bahasa", title: "Pelacak Paus IDX",
       subtitle: "Setiap hari bursa: siapa yang menembus 5%, siapa yang keluar, dan siapa yang terus membeli atau menjual.",
       navFeed: "Ringkasan harian", navFlags: "Sorotan", navReader: "Pembaca file 5%",
-      searchPlaceholder: "Kode saham atau nama pemegang", disclaimerTitle: "Disclaimer",
+      searchPlaceholder: "Kode, emiten, atau pemegang", disclaimerTitle: "Disclaimer",
       disclaimer: 'Dibangun dari laporan KSEI/IDX "pemegang saham di atas 5%". Nama dicocokkan otomatis dan bisa keliru; persentase dan perubahan sesuai laporan dan bisa mengandung kesalahan. Bukan saran investasi.',
       builtBy: "Dibuat oleh", loading: "Memuat…", error: "Gagal memuat data.", empty: "Belum ada data.",
       noData: "Belum ada hari laporan yang dimuat.", dataThrough: "data sampai",
@@ -142,7 +142,15 @@
     return dt.toLocaleDateString(lang === "id" ? "id-ID" : "en-GB", { day: "numeric", month: "short", year: short ? undefined : "numeric", timeZone: "UTC" });
   }
   const signClass = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "");
-  const tickerLink = (tk) => `<a class="ticker" href="#/ticker/${esc(tk)}">${esc(tk)}</a>`;
+  let tickerNames = new Map();
+  const tickerLink = (tk) =>
+    `<a class="ticker" href="#/ticker/${esc(tk)}"${tickerNames.get(tk) ? ` title="${esc(tickerNames.get(tk))}"` : ""}>${esc(tk)}</a>`;
+  async function loadTickerNames() {
+    try {
+      const rows = await api("tickers?select=ticker,name&limit=5000");
+      tickerNames = new Map(rows.map((r) => [r.ticker, r.name]));
+    } catch (_) { /* names are optional */ }
+  }
   const holderLink = (h) => (h ? `<a href="#/holder/${h.id}">${esc(h.display_name)}</a>` : "–");
   const kindTag = (k) => `<span class="tag ${esc(k)}">${esc(t(`kind_${k}`))}</span>`;
   const sevBadge = (s) => `<span class="sev ${esc(s)}">${esc(t(`sev_${s}`))}</span>`;
@@ -423,7 +431,7 @@
     const chart = ownershipChart(charted, lastDay);
 
     view.innerHTML = `
-      <div class="entity-head"><h2 class="mono">${esc(ticker)}</h2></div>
+      <div class="entity-head"><h2 class="mono">${esc(ticker)}</h2>${tickerNames.get(ticker) ? `<span class="facts">${esc(tickerNames.get(ticker))}</span>` : ""}</div>
       <section class="card"><h2>${esc(t("ownershipOverTime"))}</h2>${chart.html}
         ${ranked.length > 8 ? `<p class="muted" style="font-size:.8rem">${esc(t("top8"))}</p>` : ""}</section>
       <div class="grid-2">
@@ -475,16 +483,18 @@
     setLoading();
     const query = q.trim();
     const pattern = encodeURIComponent(`*${query.replace(/[*,()]/g, " ")}*`);
-    const [holders, tickers] = await Promise.all([
+    const [holders, tickers, companies] = await Promise.all([
       api(`holders?select=id,display_name,kind,last_seen&display_name=ilike.${pattern}&order=last_seen.desc&limit=30`),
       /^[A-Za-z]{1,4}$/.test(query)
-        ? api(`positions?select=ticker&ticker=ilike.${encodeURIComponent(`${query.toUpperCase()}*`)}&valid_to=is.null&limit=500`)
+        ? api(`tickers?select=ticker&ticker=ilike.${encodeURIComponent(`${query.toUpperCase()}*`)}&limit=200`)
         : Promise.resolve([]),
+      api(`tickers?select=ticker&name=ilike.${pattern}&limit=50`),
     ]);
-    const tks = [...new Set(tickers.map((r) => r.ticker))].sort();
+    const tks = [...new Set([...tickers, ...companies].map((r) => r.ticker))].sort();
     if (tks.length === 1 && tks[0] === query.toUpperCase() && !holders.length) { location.hash = `#/ticker/${tks[0]}`; return; }
     view.innerHTML = `<section class="card"><h2>${esc(t("searchResults"))}</h2>
-      ${tks.length ? `<h3 class="muted" style="font-size:.85rem">${esc(t("tickers"))}</h3><p>${tks.map(tickerLink).join(" · ")}</p>` : ""}
+      ${tks.length ? `<h3 class="muted" style="font-size:.85rem">${esc(t("tickers"))}</h3><ul>${tks.map((tk) =>
+        `<li>${tickerLink(tk)} <span class="muted">${esc(tickerNames.get(tk) || "")}</span></li>`).join("")}</ul>` : ""}
       ${holders.length ? `<h3 class="muted" style="font-size:.85rem">${esc(t("holders"))}</h3><ul>${holders.map((h) =>
         `<li>${holderLink(h)} <span class="muted">· ${esc(t(`kind_${h.kind}`))} · ${esc(t("lastSeen"))} ${esc(fmtDate(h.last_seen))}</span></li>`).join("")}</ul>` : ""}
       ${!tks.length && !holders.length ? `<p class="empty">${esc(t("noResults"))}</p>` : ""}</section>`;
@@ -525,6 +535,6 @@
 
   window.addEventListener("hashchange", route);
   applyStatic();
-  route();
+  loadTickerNames().then(route);
   status();
 })();

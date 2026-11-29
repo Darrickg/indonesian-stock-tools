@@ -471,6 +471,17 @@ async function applyDay(db, state, file, parsed, opts) {
     await insertMany(q, "holder_names", ["holder_id", "name", "first_seen", "last_seen"], nameRows,
       "on conflict (holder_id, name) do update set last_seen = excluded.last_seen");
 
+    const tickerNames = new Map();
+    for (const pos of merged) {
+      if (!tickerNames.has(pos.ticker) || (!tickerNames.get(pos.ticker) && pos.emiten)) {
+        tickerNames.set(pos.ticker, pos.emiten || null);
+      }
+    }
+    await insertMany(q, "tickers", ["ticker", "name", "first_seen", "last_seen"],
+      [...tickerNames].map(([ticker, name]) => [ticker, name, date, date]),
+      `on conflict (ticker) do update set last_seen = greatest(tickers.last_seen, excluded.last_seen),
+         name = case when excluded.name is not null and excluded.last_seen >= tickers.last_seen then excluded.name else tickers.name end`);
+
     await q.query(
       `insert into report_days (report_date, prev_date, source_file_id, holders, positions, tickers, events, flags)
        values ($1, $2, $3, $4, $5, $6, $7, $8)`,

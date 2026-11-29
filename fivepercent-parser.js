@@ -812,6 +812,10 @@ function rowsFromLines(lines, state) {
         state.lastOwnerByTicker.set(ticker, ownerRaw);
       }
 
+      const emitenCell = cleanText(cells.emiten || "");
+      if (emitenCell && !looksLikeNumericInt(emitenCell)) {
+        state.emitenByTicker.set(ticker, emitenCell);
+      }
       let countryRaw = cleanText(cells.country || "");
       const countryKey = ownerRaw ? `${ticker}\u0000${canonicalOwnerName(ownerRaw)}` : "";
       if (countryRaw) {
@@ -915,6 +919,7 @@ function rowsFromLines(lines, state) {
         owner_raw: ownerRaw,
         sekuritas_raw: sekuritasRaw,
         country_raw: countryRaw,
+        emiten_raw: state.emitenByTicker.get(ticker) || "",
         shares_owned: sharesOwned,
         shares_change: sharesChange,
         pct_owned: pctOwned,
@@ -1272,6 +1277,10 @@ function rowsFromSheetRows(sheetRows, state) {
     }
     state.lastOwnerByTicker.set(ticker, ownerRaw);
 
+    const emitenCell = sheetValue(row, schema.columns.emiten);
+    if (emitenCell) {
+      state.emitenByTicker.set(ticker, emitenCell);
+    }
     let countryRaw = sheetValue(row, schema.columns.country);
     const countryKey = `${ticker}\u0000${canonicalOwnerName(ownerRaw)}`;
     if (countryRaw) {
@@ -1334,6 +1343,7 @@ function rowsFromSheetRows(sheetRows, state) {
         owner_raw: record.ownerRaw,
         sekuritas_raw: record.sekuritasRaw,
         country_raw: record.countryRaw,
+        emiten_raw: state.emitenByTicker.get(record.ticker) || "",
         shares_owned: sharesOwned,
         shares_change: sharesChange,
         pct_owned: pctOwned,
@@ -1620,7 +1630,7 @@ function buildPositions(rows, groupHints = new Map()) {
     const [display, ownerKey] = normalizeOwnerKey(row.owner_raw);
     const key = `${row.ticker}\u0000${ownerKey}`;
     if (!grouped.has(key)) {
-      grouped.set(key, { ticker: row.ticker, ownerKey, owner: "", ownerNames: new Set(), country: "", rows: [] });
+      grouped.set(key, { ticker: row.ticker, ownerKey, owner: "", ownerNames: new Set(), country: "", emiten: "", rows: [] });
     }
     const group = grouped.get(key);
     group.owner = preferOwnerDisplay(group.owner, display);
@@ -1628,6 +1638,9 @@ function buildPositions(rows, groupHints = new Map()) {
     const country = row.country_raw ? firstLine(row.country_raw) : "";
     if (country && !group.country) {
       group.country = country;
+    }
+    if (row.emiten_raw && !group.emiten) {
+      group.emiten = firstLine(row.emiten_raw) || row.emiten_raw;
     }
     group.rows.push(row);
   }
@@ -1644,6 +1657,7 @@ function buildPositions(rows, groupHints = new Map()) {
       owner: group.owner,
       owner_names: [...group.ownerNames],
       country: group.country,
+      emiten: group.emiten,
       accounts: entries.map((e) => ({
         sekuritas: firstLine(e.sekuritas_raw) || cleanText(e.sekuritas_raw) || "-",
         shares: e.shares_owned,
@@ -1728,6 +1742,7 @@ function createParserState() {
     groupHints: new Map(),
     schemaCount: 0,
     dateTexts: [],
+    emitenByTicker: new Map(),
   };
 }
 
