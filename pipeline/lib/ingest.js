@@ -352,6 +352,8 @@ async function applyDay(db, state, file, parsed, opts) {
       }
     }
 
+    A.markCorporateActions(events);
+
     // Position intervals.
     const closePos = [];
     const insertPos = [];

@@ -118,7 +118,7 @@ th button { all: unset; cursor: pointer; }
 th button:focus-visible { outline: 2px solid var(--accent); }
 .tag { display: inline-block; font: 500 0.72rem "IBM Plex Mono", monospace; padding: 1px 6px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); }
 .tag.sell, .tag.exit { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
-.tag.shuffle { background: var(--grid); color: var(--muted); }
+.tag.shuffle, .tag.adjust { background: var(--grid); color: var(--muted); }
 .ticker { font: 600 0.88rem "IBM Plex Mono", monospace; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 

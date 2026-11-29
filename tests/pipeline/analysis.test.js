@@ -106,3 +106,15 @@ test("crowd needs 3 holders moving the same way, spree needs 3 tickers", () => {
   const spreeWindow = [ev({ ticker: "EFGH" }), ev({ ticker: "IJKL", kind: "sell", delta: -5 })];
   assert.ok(flagsFor([ev({})], { window: spreeWindow }).some((f) => f.rule === "spree" && f.holder_id === 1));
 });
+
+test("share jumps with an unchanged % are corporate actions, not trades", () => {
+  const evs = A.markCorporateActions([
+    ev({ ticker: "RDTX", shares_before: 46472700, shares_after: 929454000, delta: 882981300, pct_before: 18.77, pct_after: 18.77 }),
+    ev({ ticker: "ABCD", shares_before: 1000, shares_after: 1600, delta: 600, pct_before: 10, pct_after: 16 }),
+  ]);
+  assert.strictEqual(evs[0].kind, "adjust");
+  assert.match(evs[0].note, /x20\.00/);
+  assert.strictEqual(evs[1].kind, "buy");
+  // Adjust events never become big moves or streaks.
+  assert.ok(!flagsFor([evs[0]]).some((f) => f.rule === "big_move" || f.rule.endsWith("_streak")));
+});

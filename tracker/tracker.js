@@ -19,7 +19,7 @@
       reportDay: "Report day", prev: "← Previous", next: "Next →", vsPrev: "compared with",
       tileEvents: "Changes", tileFlags: "Flags", tileNew: "New whales", tileExit: "Exits", tileBuy: "Buys", tileSell: "Sells",
       flagsTitle: "Worth a look", eventsTitle: "All changes", all: "All",
-      kind_new: "New", kind_exit: "Exit", kind_buy: "Buy", kind_sell: "Sell", kind_shuffle: "Shuffle",
+      kind_new: "New", kind_exit: "Exit", kind_buy: "Buy", kind_sell: "Sell", kind_shuffle: "Shuffle", kind_adjust: "Corporate action",
       sev_high: "High", sev_notable: "Notable", sev_info: "Info",
       colTicker: "Ticker", colHolder: "Holder", colType: "Type", colChange: "Shares change", colShares: "Shares after",
       colPct: "% before → after", colSince: "Since", colPctNow: "%", colSharesNow: "Shares", colDate: "Date",
@@ -45,7 +45,7 @@
       reportDay: "Hari laporan", prev: "← Sebelumnya", next: "Berikutnya →", vsPrev: "dibanding",
       tileEvents: "Perubahan", tileFlags: "Sorotan", tileNew: "Paus baru", tileExit: "Keluar", tileBuy: "Beli", tileSell: "Jual",
       flagsTitle: "Layak diperhatikan", eventsTitle: "Semua perubahan", all: "Semua",
-      kind_new: "Baru", kind_exit: "Keluar", kind_buy: "Beli", kind_sell: "Jual", kind_shuffle: "Pindah rekening",
+      kind_new: "Baru", kind_exit: "Keluar", kind_buy: "Beli", kind_sell: "Jual", kind_shuffle: "Pindah rekening", kind_adjust: "Aksi korporasi",
       sev_high: "Tinggi", sev_notable: "Penting", sev_info: "Info",
       colTicker: "Kode", colHolder: "Pemegang", colType: "Jenis", colChange: "Perubahan saham", colShares: "Saham setelah",
       colPct: "% sebelum → sesudah", colSince: "Sejak", colPctNow: "%", colSharesNow: "Saham", colDate: "Tanggal",
@@ -72,8 +72,45 @@
     crowd_sell: { en: "Crowd selling", id: "Jual bersama" },
     spree: { en: "Whale spree", id: "Aksi beruntun paus" },
   };
+  // Flag text is built here (not stored) so it follows the page language.
+  const FLAG_TEXT = {
+    en: {
+      new_whale: (f, d) => `${f.who} is a new 5%+ holder of ${f.ticker}${d.pct ? ` (${Number(d.pct).toFixed(2)}%)` : ""}`,
+      exit: (f, d) => (d.explicit ? `${f.who} sold out of ${f.ticker}` : `${f.who} dropped off the 5% list for ${f.ticker}`),
+      big_move: (f, d) => `${f.who} ${d.delta < 0 ? "sold" : "bought"} ${Number(d.points).toFixed(2)}% of ${f.ticker} in one report`,
+      buy_streak: (f, d) => `${f.who} bought ${f.ticker} on ${d.length} reports in a row`,
+      sell_streak: (f, d) => `${f.who} sold ${f.ticker} on ${d.length} reports in a row`,
+      shuffle: (f, d) => `${f.who} moved ${nf.format(d.moved)} ${f.ticker} shares between accounts`,
+      crowd_buy: (f, d) => `${(d.holders || []).length} whales buying ${f.ticker} within 5 reports`,
+      crowd_sell: (f, d) => `${(d.holders || []).length} whales selling ${f.ticker} within 5 reports`,
+      spree: (f, d) => `${f.who} moved in ${(d.tickers || []).length} stocks within 5 reports (${(d.tickers || []).join(", ")})`,
+    },
+    id: {
+      new_whale: (f, d) => `${f.who} menjadi pemegang 5%+ baru di ${f.ticker}${d.pct ? ` (${Number(d.pct).toFixed(2)}%)` : ""}`,
+      exit: (f, d) => (d.explicit ? `${f.who} menjual habis ${f.ticker}` : `${f.who} keluar dari daftar 5% ${f.ticker}`),
+      big_move: (f, d) => `${f.who} ${d.delta < 0 ? "menjual" : "membeli"} ${Number(d.points).toFixed(2)}% ${f.ticker} dalam satu laporan`,
+      buy_streak: (f, d) => `${f.who} membeli ${f.ticker} ${d.length} laporan berturut-turut`,
+      sell_streak: (f, d) => `${f.who} menjual ${f.ticker} ${d.length} laporan berturut-turut`,
+      shuffle: (f, d) => `${f.who} memindahkan ${nf.format(d.moved)} saham ${f.ticker} antar rekening`,
+      crowd_buy: (f, d) => `${(d.holders || []).length} paus membeli ${f.ticker} dalam 5 laporan`,
+      crowd_sell: (f, d) => `${(d.holders || []).length} paus menjual ${f.ticker} dalam 5 laporan`,
+      spree: (f, d) => `${f.who} bergerak di ${(d.tickers || []).length} saham dalam 5 laporan (${(d.tickers || []).join(", ")})`,
+    },
+  };
+  function flagText(f) {
+    const tpl = (FLAG_TEXT[lang] || FLAG_TEXT.en)[f.rule];
+    if (!tpl) return f.title;
+    try {
+      return tpl({ who: f.holder ? f.holder.display_name : "", ticker: f.ticker || "" }, f.detail || {});
+    } catch (_) {
+      return f.title;
+    }
+  }
+
   let lang = "id";
   try { lang = localStorage.getItem("idx_lang") || "id"; } catch (_) { /* storage blocked */ }
+  const langParam = new URLSearchParams(location.search).get("lang");
+  if (langParam && I18N[langParam]) lang = langParam;
   if (!I18N[lang]) lang = "id";
   const t = (k) => (I18N[lang] && I18N[lang][k]) || I18N.en[k] || k;
   const ruleName = (r) => (RULES[r] ? RULES[r][lang] : r);
@@ -110,6 +147,8 @@
   const kindTag = (k) => `<span class="tag ${esc(k)}">${esc(t(`kind_${k}`))}</span>`;
   const sevBadge = (s) => `<span class="sev ${esc(s)}">${esc(t(`sev_${s}`))}</span>`;
   const SEV_ORDER = { high: 0, notable: 1, info: 2 };
+  const RULE_ORDER = { new_whale: 0, big_move: 1, exit: 2, crowd_buy: 3, crowd_sell: 3, spree: 4,
+    buy_streak: 5, sell_streak: 5, shuffle: 6 };
 
   // ---------- data ----------
   async function api(path) {
@@ -126,15 +165,19 @@
   }
 
   // ---------- shared renderers ----------
-  function flagList(flags, { showDate = false, showTicker = true } = {}) {
+  function flagList(flags, { showDate = false, showTicker = true, limit = Infinity } = {}) {
     if (!flags.length) return `<p class="empty">${esc(t("empty"))}</p>`;
     const sorted = [...flags].sort((a, b) =>
-      (showDate ? b.report_date.localeCompare(a.report_date) : 0) || SEV_ORDER[a.severity] - SEV_ORDER[b.severity]);
-    return `<ul class="flags">${sorted.map((f) => `
+      (showDate ? b.report_date.localeCompare(a.report_date) : 0) || SEV_ORDER[a.severity] - SEV_ORDER[b.severity] ||
+      (RULE_ORDER[a.rule] ?? 9) - (RULE_ORDER[b.rule] ?? 9) || ((b.detail && b.detail.points) || 0) - ((a.detail && a.detail.points) || 0));
+    const shown = sorted.slice(0, limit);
+    const more = sorted.length > shown.length
+      ? `<div class="more"><button type="button" data-more-flags>${esc(t("showMore"))} (${sorted.length - shown.length})</button></div>` : "";
+    return `<ul class="flags">${shown.map((f) => `
       <li>${sevBadge(f.severity)}
-        <div><div>${esc(f.title)}</div>
+        <div><div>${esc(flagText(f))}</div>
           <div class="meta">${esc(ruleName(f.rule))}${showTicker && f.ticker ? ` · ${tickerLink(f.ticker)}` : ""}${f.holder ? ` · ${holderLink(f.holder)}` : ""}${showDate ? ` · ${esc(fmtDate(f.report_date))}` : ""}</div>
-        </div></li>`).join("")}</ul>`;
+        </div></li>`).join("")}</ul>${more}`;
   }
 
   function pctCell(e) {
@@ -155,7 +198,7 @@
         ${showTicker ? `<td>${tickerLink(e.ticker)}</td>` : ""}
         ${showHolder ? `<td>${holderLink(e.holder)}</td>` : ""}
         <td>${kindTag(e.kind)}</td>
-        <td class="r num ${signClass(e.kind === "shuffle" ? 0 : e.delta)}">${e.kind === "shuffle" ? `⇄ ${esc(fmtInt(e.moved))}` : esc(fmtSigned(e.delta))}</td>
+        <td class="r num ${signClass(e.kind === "shuffle" || e.kind === "adjust" ? 0 : e.delta)}"${e.note ? ` title="${esc(e.note)}"` : ""}>${e.kind === "shuffle" ? `⇄ ${esc(fmtInt(e.moved))}` : esc(fmtSigned(e.delta))}</td>
         <td class="r num">${e.kind === "exit" && e.delta === null ? "–" : esc(fmtInt(e.shares_after))}</td>
         <td class="r num">${pctCell(e)}</td></tr>`).join("")}
       </tbody></table></div>`;
@@ -186,7 +229,7 @@
       api(`flags?select=*,${HOLDER}&report_date=eq.${day.report_date}&limit=1000`),
     ]);
     const count = (k) => events.filter((e) => e.kind === k).length;
-    const kinds = ["new", "exit", "buy", "sell", "shuffle"];
+    const kinds = ["new", "exit", "buy", "sell", "shuffle", "adjust"].filter((k) => events.some((e) => e.kind === k));
     let filter = "all";
 
     view.innerHTML = `
@@ -201,13 +244,18 @@
            ["tileBuy", count("buy")], ["tileSell", count("sell")]].map(([k, v]) =>
           `<div class="tile"><div class="label">${esc(t(k))}</div><div class="value">${fmtInt(v)}</div></div>`).join("")}
       </div>
-      <div class="grid-2">
-        <section class="card"><h2>${esc(t("flagsTitle"))}<span class="count">${flags.length}</span></h2>${flagList(flags)}</section>
-        <section class="card"><h2>${esc(t("eventsTitle"))}<span class="count">${events.length}</span></h2>
-          <div class="chips" role="group">${["all", ...kinds].map((k) =>
-            `<button type="button" class="chip" data-kind="${k}" aria-pressed="${k === "all"}">${esc(k === "all" ? t("all") : t(`kind_${k}`))}</button>`).join("")}</div>
-          <div id="events-body"></div></section>
-      </div>`;
+      <section class="card"><h2>${esc(t("flagsTitle"))}<span class="count">${flags.length}</span></h2><div id="feed-flags"></div></section>
+      <section class="card"><h2>${esc(t("eventsTitle"))}<span class="count">${events.length}</span></h2>
+        <div class="chips" role="group">${["all", ...kinds].map((k) =>
+          `<button type="button" class="chip" data-kind="${k}" aria-pressed="${k === "all"}">${esc(k === "all" ? t("all") : t(`kind_${k}`))}</button>`).join("")}</div>
+        <div id="events-body"></div></section>`;
+    const flagsBox = document.getElementById("feed-flags");
+    const drawFlags = (limit) => {
+      flagsBox.innerHTML = flagList(flags, { limit });
+      const btn = flagsBox.querySelector("[data-more-flags]");
+      if (btn) btn.onclick = () => drawFlags(Infinity);
+    };
+    drawFlags(12);
     const body = document.getElementById("events-body");
     const draw = () => {
       const rows = events.filter((e) => filter === "all" || e.kind === filter).sort((a, b) => moveSize(b) - moveSize(a));
@@ -268,7 +316,13 @@
     for (let d = new Date(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth() + 1, 1)); d.getTime() <= x1; d.setUTCMonth(d.getUTCMonth() + monthStep)) {
       xTicks.push(d.getTime());
     }
-    const monthLabel = (v) => new Date(v).toLocaleDateString(lang === "id" ? "id-ID" : "en-GB", { month: "short", year: "2-digit", timeZone: "UTC" });
+    let monthLabel = (v) => new Date(v).toLocaleDateString(lang === "id" ? "id-ID" : "en-GB", { month: "short", year: "2-digit", timeZone: "UTC" });
+    if (xTicks.length < 2) {
+      // Short history: label the first and last report days instead of months.
+      xTicks.length = 0;
+      xTicks.push(x0, x1);
+      monthLabel = (v) => new Date(v).toLocaleDateString(lang === "id" ? "id-ID" : "en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+    }
 
     const paths = series.map((s) => {
       let dStr = "";

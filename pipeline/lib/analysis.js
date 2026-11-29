@@ -12,6 +12,8 @@ const RULES = {
   SHUFFLE_MIN_OF_OUTSTANDING: 0.005,
   WINDOW_REPORT_DAYS: 5,
   CROWD_MIN_HOLDERS: 3,
+  ADJUST_MAX_PCT_DELTA: 0.02,
+  ADJUST_MIN_RATIO: 1.5,
   SPREE_MIN_TICKERS: 3,
 };
 
@@ -99,6 +101,27 @@ function vanishedEvent(holderId, ticker, open) {
   };
 }
 
+// A holder's share count jumping by a large factor while their ownership %
+// stays put is a split / bonus issue / reverse split, not a trade.
+function markCorporateActions(events) {
+  for (const ev of events) {
+    if ((ev.kind !== "buy" && ev.kind !== "sell") || !ev.shares_before || !ev.shares_after) {
+      continue;
+    }
+    if (ev.pct_before === null || ev.pct_after === null || ev.pct_before === undefined || ev.pct_after === undefined) {
+      continue;
+    }
+    const ratio = ev.shares_after / ev.shares_before;
+    if (Math.abs(ev.pct_after - ev.pct_before) < RULES.ADJUST_MAX_PCT_DELTA &&
+        (ratio >= RULES.ADJUST_MIN_RATIO || ratio <= 1 / RULES.ADJUST_MIN_RATIO)) {
+      ev.kind = "adjust";
+      ev.implied_outstanding = impliedOutstanding(ev.shares_after, ev.pct_after);
+      ev.note = `shares x${ratio >= 1 ? ratio.toFixed(2) : `1/${(1 / ratio).toFixed(2)}`} with unchanged % (split, bonus shares or similar)`;
+    }
+  }
+  return events;
+}
+
 function direction(kind) {
   if (kind === "buy" || kind === "new") {
     return "buy";
@@ -172,8 +195,11 @@ function computeFlags(ctx) {
         ? ev.pct_after - ev.pct_before
         : null;
     const ofOutstanding = ev.delta !== null && ev.implied_outstanding ? ev.delta / ev.implied_outstanding : null;
-    const sizePoints = Math.max(Math.abs(pctDelta || 0), Math.abs((ofOutstanding || 0) * 100));
-    if ((ev.kind === "buy" || ev.kind === "sell" || ev.kind === "new" || ev.kind === "exit") && sizePoints >= RULES.BIG_MOVE_PCT_POINTS) {
+    // Prefer the reported % change; share counts / implied outstanding only
+    // when a % is missing (implied outstanding moves with corporate actions).
+    const sizePoints = pctDelta !== null ? Math.abs(pctDelta) : Math.abs((ofOutstanding || 0) * 100);
+    // New holders and exits have their own flags; big_move is for trades by existing holders.
+    if ((ev.kind === "buy" || ev.kind === "sell") && sizePoints >= RULES.BIG_MOVE_PCT_POINTS) {
       add("big_move", sizePoints >= RULES.BIG_MOVE_HIGH_PCT_POINTS ? "high" : "notable", ev.ticker, ev.holder_id,
         `${who} ${direction(ev.kind) === "buy" ? "bought" : "sold"} ${sizePoints.toFixed(2)}% of ${ev.ticker} in one report`,
         { delta: ev.delta, pct_before: ev.pct_before, pct_after: ev.pct_after, points: Math.round(sizePoints * 100) / 100 });
@@ -246,4 +272,4 @@ function computeFlags(ctx) {
   return flags;
 }
 
-module.exports = { RULES, addDays, advanceStreak, computeFlags, isStreakMilestone, direction, eventFor, impliedOutstanding, round4, vanishedEvent };
+module.exports = { RULES, addDays, advanceStreak, computeFlags, isStreakMilestone, markCorporateActions, direction, eventFor, impliedOutstanding, round4, vanishedEvent };
