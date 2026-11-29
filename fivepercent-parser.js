@@ -1061,25 +1061,136 @@ function buildSheetSchema(headerRow, subheaderRow) {
   };
 }
 
-function parseSheetShare(value) {
+// IDX XLSX share cells are normally text such as "400,111,600". Some cells were
+// converted to Excel numbers under an Indonesian locale (comma = decimal mark),
+// so "948,400" arrives as 948.4 and "500,000" arrives as 500. Decimals under
+// 1000 are always clipped thousands. Bare integers under 1000 are ambiguous:
+// they can be a clipped thousand group or a genuine small value (e.g. a +400
+// share change), so both readings are returned, clipped-thousands first, and
+// resolveSheetBlock() picks the one that balances the sheet arithmetic.
+function sheetShareCandidates(value) {
   const raw = cleanText(value);
-  const normalized = normalizeNumber(raw);
-  if (!normalized || normalized === "-") {
-    return null;
+  if (!raw) {
+    return { state: "blank", values: [] };
+  }
+  if (raw === "-") {
+    return { state: "dash", values: [] };
   }
 
+  const normalized = normalizeNumber(raw);
   if (/^[+-]?\d+\.\d+$/.test(normalized)) {
     const numeric = Number(normalized);
     if (!Number.isFinite(numeric)) {
-      return null;
+      return { state: "invalid", values: [] };
     }
-    if (!Number.isInteger(numeric) && Math.abs(numeric) < 1000) {
-      return Math.round(numeric * 1000);
+    if (Math.abs(numeric) < 1000) {
+      return { state: "values", values: [Math.round(numeric * 1000)] };
     }
-    return Math.round(numeric);
+    return { state: "values", values: [Math.round(numeric)] };
   }
 
-  return looksLikeNumericInt(raw) ? parseShareInt(raw) : null;
+  const parsed = looksLikeNumericInt(raw) ? parseShareInt(raw) : null;
+  if (parsed === null) {
+    return { state: "invalid", values: [] };
+  }
+  if (/^[+-]?\d+$/.test(normalized) && parsed !== 0 && Math.abs(parsed) < 1000) {
+    return { state: "values", values: [parsed * 1000, parsed] };
+  }
+  return { state: "values", values: [parsed] };
+}
+
+function sheetShareOptions(own) {
+  if (own.state === "values") {
+    return own.values;
+  }
+  return [null];
+}
+
+// Candidate (prev, curr) pairs for one account row that agree with the row's
+// explicit change cell. Falls back to every pair if none agree.
+function sheetRowCombos(record) {
+  let prevOpts = sheetShareOptions(record.prev);
+  let currOpts = sheetShareOptions(record.curr);
+  if (record.prev.state === "dash" && record.curr.state === "values") {
+    prevOpts = [0];
+  }
+  if ((record.curr.state === "blank" || record.curr.state === "dash") && record.prev.state === "values") {
+    currOpts = [0];
+  }
+
+  const combos = [];
+  for (const prev of prevOpts) {
+    for (const curr of currOpts) {
+      combos.push({ prev, curr });
+    }
+  }
+
+  if (record.change.state !== "values") {
+    return combos;
+  }
+  const consistent = combos.filter(
+    ({ prev, curr }) => prev !== null && curr !== null && record.change.values.includes(curr - prev),
+  );
+  return consistent.length ? consistent : combos;
+}
+
+const MAX_SHEET_BLOCK_COMBINATIONS = 4096;
+
+// Choose one (prev, curr) pair per row so the block's account rows sum to the
+// merged "Saham Gabungan Per Investor" totals when those totals are present.
+function resolveSheetBlock(records) {
+  const rowCombos = records.map(sheetRowCombos);
+  const fallback = rowCombos.map((combos) => combos[0]);
+
+  const totalPrev = records.find((r) => r.totalPrev.state === "values");
+  const totalCurr = records.find((r) => r.totalCurr.state === "values");
+  if (!totalPrev && !totalCurr) {
+    return fallback;
+  }
+
+  let space = 1;
+  for (const combos of rowCombos) {
+    space *= combos.length;
+    if (space > MAX_SHEET_BLOCK_COMBINATIONS) {
+      return fallback;
+    }
+  }
+  if (space === 1) {
+    return fallback;
+  }
+
+  const prevTargets = totalPrev ? totalPrev.totalPrev.values : null;
+  const currTargets = totalCurr ? totalCurr.totalCurr.values : null;
+  const chosen = [];
+  const search = (index, prevSum, currSum) => {
+    if (index === rowCombos.length) {
+      return (
+        (!prevTargets || prevTargets.includes(prevSum)) &&
+        (!currTargets || currTargets.includes(currSum))
+      );
+    }
+    for (const combo of rowCombos[index]) {
+      chosen[index] = combo;
+      if (search(index + 1, prevSum + (combo.prev || 0), currSum + (combo.curr || 0))) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  return search(0, 0, 0) ? chosen.slice() : fallback;
+}
+
+function resolveSheetChange(record, combo) {
+  const { prev, curr } = combo;
+  const computed = prev !== null && curr !== null ? curr - prev : null;
+  if (record.change.state === "values") {
+    if (computed !== null && record.change.values.includes(computed)) {
+      return computed;
+    }
+    return record.change.values[0];
+  }
+  return computed;
 }
 
 function parseSheetPct(value) {
@@ -1093,6 +1204,7 @@ function rowsFromSheetRows(sheetRows, state) {
   const schema = buildSheetSchema(headerRow, subheaderRow);
   state.schemaCount += schema.schemaCount;
 
+  const records = [];
   for (let i = dataStartIndex; i < sheetRows.length; i += 1) {
     const row = sheetRows[i];
     if (!row || !row.cells) {
@@ -1132,49 +1244,63 @@ function rowsFromSheetRows(sheetRows, state) {
       schema.displayRekeningAsSekuritas ? schema.columns.rekening : schema.columns.sekuritas,
     );
 
-    const sharesOwnedRaw = sheetValue(row, schema.columns.shares_curr);
-    let sharesOwned = parseSheetShare(sharesOwnedRaw);
-    const sharesPrevRaw = sheetValue(row, schema.columns.shares_prev);
-    let sharesPrev = parseSheetShare(sharesPrevRaw);
-
-    if (sharesOwned === null && sharesPrev !== null && (sharesOwnedRaw === "" || sharesOwnedRaw === "-")) {
-      sharesOwned = 0;
-    }
-    if (sharesPrev === null && sharesOwned !== null && sharesPrevRaw === "-") {
-      sharesPrev = 0;
-    }
-
-    let sharesChange = parseSheetShare(sheetValue(row, schema.columns.change));
-    const computedSharesChange =
-      sharesPrev !== null && sharesOwned !== null ? sharesOwned - sharesPrev : null;
-    if (computedSharesChange !== null && sharesChange === null) {
-      sharesChange = computedSharesChange;
-    }
-
-    const pctOwned = sanePctOwned(parseSheetPct(sheetValue(row, schema.columns.pct_curr)));
-    const pctPrev = sanePctOwned(parseSheetPct(sheetValue(row, schema.columns.pct_prev)));
-    const pctChange =
-      pctOwned !== null && pctPrev !== null ? sanePctChange(pctOwned - pctPrev) : null;
-
-    const hasSignal = [sharesOwned, sharesPrev, sharesChange, pctOwned, pctPrev, pctChange].some(
-      (v) => v !== null && v !== undefined,
-    );
-    if (!hasSignal || sharesOwned === null) {
-      continue;
-    }
-
-    storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChange);
-
-    out.push({
+    const blockNo = sheetValue(row, schema.columns.no);
+    records.push({
+      blockKey: `${ticker}\u0000${blockNo || ownerRaw}`,
       ticker,
-      owner_raw: ownerRaw,
-      sekuritas_raw: sekuritasRaw,
-      country_raw: countryRaw,
-      shares_owned: sharesOwned,
-      shares_change: sharesChange,
-      pct_owned: pctOwned,
-      pct_change: pctChange,
+      ownerRaw,
+      sekuritasRaw,
+      countryRaw,
+      prev: sheetShareCandidates(sheetValue(row, schema.columns.shares_prev)),
+      curr: sheetShareCandidates(sheetValue(row, schema.columns.shares_curr)),
+      change: sheetShareCandidates(sheetValue(row, schema.columns.change)),
+      totalPrev: sheetShareCandidates(sheetValue(row, schema.columns.shares_total_prev)),
+      totalCurr: sheetShareCandidates(sheetValue(row, schema.columns.shares_total_curr)),
+      pctOwned: sanePctOwned(parseSheetPct(sheetValue(row, schema.columns.pct_curr))),
+      pctPrev: sanePctOwned(parseSheetPct(sheetValue(row, schema.columns.pct_prev))),
     });
+  }
+
+  // Merged "No" cells mark one investor block; resolve clipped values per block.
+  for (let start = 0; start < records.length; ) {
+    let end = start + 1;
+    while (end < records.length && records[end].blockKey === records[start].blockKey) {
+      end += 1;
+    }
+    const block = records.slice(start, end);
+    const combos = resolveSheetBlock(block);
+
+    block.forEach((record, index) => {
+      const combo = combos[index];
+      const sharesOwned = combo.curr;
+      const sharesPrev = combo.prev;
+      const sharesChange = resolveSheetChange(record, combo);
+      const { pctOwned, pctPrev } = record;
+      const pctChange =
+        pctOwned !== null && pctPrev !== null ? sanePctChange(pctOwned - pctPrev) : null;
+
+      const hasSignal = [sharesOwned, sharesPrev, sharesChange, pctOwned, pctPrev, pctChange].some(
+        (v) => v !== null && v !== undefined,
+      );
+      if (!hasSignal || sharesOwned === null) {
+        return;
+      }
+
+      storeGroupHint(state, record.ticker, record.ownerRaw, pctOwned, pctChange, sharesChange);
+
+      out.push({
+        ticker: record.ticker,
+        owner_raw: record.ownerRaw,
+        sekuritas_raw: record.sekuritasRaw,
+        country_raw: record.countryRaw,
+        shares_owned: sharesOwned,
+        shares_change: sharesChange,
+        pct_owned: pctOwned,
+        pct_change: pctChange,
+      });
+    });
+
+    start = end;
   }
 
   return out;

@@ -103,8 +103,9 @@ const expected = {
     verify(payload) {
       const bapi = findGroup(payload, "BAPI", "HIMAWAN SUTANTO");
       assert.strictEqual(bapi.entries.length, 2);
-      assert.strictEqual(bapi.entries[0].shares_owned, 2);
-      assert.strictEqual(bapi.total.shares_owned, 318808102);
+      // Sheet cell is the number 2 (clipped "2,000"); combined total proves 2,000.
+      assert.strictEqual(bapi.entries[0].shares_owned, 2000);
+      assert.strictEqual(bapi.total.shares_owned, 318810100);
       assert.strictEqual(bapi.total.shares_change, -6336300);
 
       const enrg = findGroup(payload, "ENRG", "PT MAYBANK SEKURITAS INDONESIA - REGISTRAR");
@@ -164,7 +165,8 @@ const expected = {
 
       const enrg = findGroup(payload, "ENRG", "PT MAYBANK SEKURITAS INDONESIA - REGISTRAR");
       assert.strictEqual(enrg.total.shares_owned, 1918260900);
-      assert.strictEqual(enrg.total.shares_change, -42);
+      // Change cell is the number -42 (clipped "-42,000"); prev/curr prove -42,000.
+      assert.strictEqual(enrg.total.shares_change, -42000);
     },
   },
   "peng-06-23-00016-lima-persen.xlsx": {
@@ -185,6 +187,107 @@ const expected = {
 
       const aisa = findGroup(payload, "AISA", "PT PANGAN SEJAHTERA INVESTAMA");
       assert.strictEqual(aisa.entries[0].shares_change, 1151300);
+    },
+  },
+  "peng-2026-11-20-00122-lima-persen.xlsx": {
+    schemaCount: 1,
+    summary: {
+      groups: 58,
+      rows: 151,
+      tickers: 52,
+      changed_rows: 117,
+      total_rows: 2997,
+    },
+    verify(payload) {
+      // Integer change cell 500 is a clipped 500,000 (400,111,600 -> 400,611,600).
+      const kdtn = findGroup(payload, "KDTN", "PT PUTRASAKTI MANDIRI");
+      assert.strictEqual(kdtn.entries[0].shares_change, 500000);
+      assert.strictEqual(kdtn.entries[1].shares_change, 51600);
+      assert.strictEqual(kdtn.total.shares_change, 551600);
+
+      // Clipped holdings resolved against the merged combined total.
+      const gpra = findGroup(payload, "GPRA", "ABADIMUKTI GUNALESTARI, PT");
+      assert.strictEqual(gpra.total.shares_owned, 1893648320);
+      assert.strictEqual(gpra.total.shares_change, -479700);
+
+      // Ticker TRUE is stored as an Excel boolean cell.
+      const trin = findGroup(payload, "TRUE", "PT PERINTIS TRINITI PROPERTI TBK");
+      assert.strictEqual(trin.total ? trin.total.shares_change : trin.entries[0].shares_change, -58765800);
+    },
+  },
+  "peng-2026-11-23-00123-lima-persen.xlsx": {
+    schemaCount: 1,
+    summary: {
+      groups: 54,
+      rows: 128,
+      tickers: 51,
+      changed_rows: 98,
+      total_rows: 3001,
+    },
+    verify(payload) {
+      const dild = findGroup(payload, "DILD", "DRS. LO KHENG HONG");
+      assert.strictEqual(dild.total.shares_owned, 806115200);
+      assert.strictEqual(dild.total.shares_change, 250000);
+    },
+  },
+  "peng-2026-11-24-00124-lima-persen.xlsx": {
+    schemaCount: 1,
+    summary: {
+      groups: 57,
+      rows: 150,
+      tickers: 51,
+      changed_rows: 119,
+      total_rows: 2999,
+    },
+    verify(payload) {
+      // Mixed block: 300 -> 200 (-100) is a genuine small value, while the
+      // change cell 111 is a clipped 111,000. Combined totals disambiguate.
+      const yule = findGroup(payload, "YULE", "PT GEMA BUANA INDONESIA");
+      assert.deepStrictEqual(
+        yule.entries.map((e) => [e.shares_owned, e.shares_change]),
+        [
+          [200, -100],
+          [178214304, 0],
+          [2902000, 111000],
+        ],
+      );
+      assert.strictEqual(yule.total.shares_owned, 181116504);
+      assert.strictEqual(yule.total.shares_change, 110900);
+    },
+  },
+  "peng-2026-11-25-00125-lima-persen.xlsx": {
+    schemaCount: 1,
+    summary: {
+      groups: 61,
+      rows: 145,
+      tickers: 54,
+      changed_rows: 102,
+      total_rows: 3001,
+    },
+    verify(payload) {
+      const dnet = findGroup(payload, "DNET", "HANNAWELL GROUP LIMITED");
+      assert.strictEqual(dnet.total.shares_owned, 5581931400);
+    },
+  },
+  "peng-2026-11-26-00126-lima-persen.xlsx": {
+    schemaCount: 1,
+    summary: {
+      groups: 54,
+      rows: 148,
+      tickers: 48,
+      changed_rows: 98,
+      total_rows: 3001,
+    },
+    verify(payload) {
+      // Genuine small change: 476,667,204 -> 476,667,404.
+      const abda = findGroup(payload, "ABDA", "OONA INDONESIA PTE LTD");
+      assert.strictEqual(abda.entries[0].shares_change, 200);
+
+      // Shares moved between the same owner's accounts: shown, net zero.
+      const soho = findGroup(payload, "SOHO", "UOB KAY HIAN PRIVATE LIMITED");
+      assert.strictEqual(soho.entries.length, 4);
+      assert.strictEqual(soho.total.shares_owned, 5080564070);
+      assert.strictEqual(soho.total.shares_change, 0);
     },
   },
 };
