@@ -138,6 +138,10 @@ async function cmdUpload(storage, dir) {
     names.add(`${entry.release}/${entry.name}`);
     added += 1;
     console.log(`archived ${entry.release}/${entry.name}${entry.note ? ` (${entry.note})` : ""}`);
+    // Save manifests as we go so an interrupted upload isn't re-downloaded.
+    if (added % 25 === 0) {
+      await storage.flush();
+    }
   }
   await storage.flush();
   console.log(JSON.stringify({ files: files.length, added, duplicate_urls: aliased }));
