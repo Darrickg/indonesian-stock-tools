@@ -7,6 +7,7 @@ const loadingOverlay = document.getElementById("loading-overlay");
 const loadingTitle = document.getElementById("loading-title");
 const loadingDetail = document.getElementById("loading-detail");
 const heroEyebrow = document.getElementById("hero-eyebrow");
+const trackerLink = document.getElementById("tracker-link");
 const heroTitle = document.getElementById("hero-title");
 const heroSubtitle = document.getElementById("hero-subtitle");
 const uploadTitle = document.getElementById("upload-title");
@@ -24,6 +25,7 @@ const entryRowTemplate = document.getElementById("entry-row-template");
 const I18N = {
   en: {
     hero_eyebrow: "Indonesia Stock Tools",
+    tracker_link: "Daily whale tracker →",
     hero_title: "IDX 5% Ownership Reader",
     hero_subtitle: "Drop a KSEI/OJK 5% PDF or XLSX and get clean, grouped ownership changes.",
     upload_title: "Drag and drop your 5% PDF or XLSX",
@@ -77,6 +79,7 @@ const I18N = {
   },
   id: {
     hero_eyebrow: "Indonesia Stock Tools",
+    tracker_link: "Pelacak paus harian →",
     hero_title: "Pembaca Kepemilikan 5% IDX",
     hero_subtitle: "Tarik dan lepaskan PDF atau XLSX 5% KSEI/OJK untuk melihat perubahan kepemilikan yang sudah dikelompokkan.",
     upload_title: "Tarik dan lepaskan PDF atau XLSX 5% Anda",
@@ -277,6 +280,7 @@ function hideLoading() {
 
 function applyStaticTranslations() {
   heroEyebrow.textContent = t("hero_eyebrow");
+  trackerLink.textContent = t("tracker_link");
   heroTitle.textContent = t("hero_title");
   heroSubtitle.textContent = t("hero_subtitle");
   uploadTitle.textContent = t("upload_title");
