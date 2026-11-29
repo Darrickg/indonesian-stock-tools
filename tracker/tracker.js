@@ -72,40 +72,9 @@
     crowd_sell: { en: "Crowd selling", id: "Jual bersama" },
     spree: { en: "Whale spree", id: "Aksi beruntun paus" },
   };
-  // Flag text is built here (not stored) so it follows the page language.
-  const FLAG_TEXT = {
-    en: {
-      new_whale: (f, d) => `${f.who} is a new 5%+ holder of ${f.ticker}${d.pct ? ` (${Number(d.pct).toFixed(2)}%)` : ""}`,
-      exit: (f, d) => (d.explicit ? `${f.who} sold out of ${f.ticker}` : `${f.who} dropped off the 5% list for ${f.ticker}`),
-      big_move: (f, d) => `${f.who} ${d.delta < 0 ? "sold" : "bought"} ${Number(d.points).toFixed(2)}% of ${f.ticker} in one report`,
-      buy_streak: (f, d) => `${f.who} bought ${f.ticker} on ${d.length} reports in a row`,
-      sell_streak: (f, d) => `${f.who} sold ${f.ticker} on ${d.length} reports in a row`,
-      shuffle: (f, d) => `${f.who} moved ${nf.format(d.moved)} ${f.ticker} shares between accounts`,
-      crowd_buy: (f, d) => `${(d.holders || []).length} whales buying ${f.ticker} within 5 reports`,
-      crowd_sell: (f, d) => `${(d.holders || []).length} whales selling ${f.ticker} within 5 reports`,
-      spree: (f, d) => `${f.who} moved in ${(d.tickers || []).length} stocks within 5 reports (${(d.tickers || []).join(", ")})`,
-    },
-    id: {
-      new_whale: (f, d) => `${f.who} menjadi pemegang 5%+ baru di ${f.ticker}${d.pct ? ` (${Number(d.pct).toFixed(2)}%)` : ""}`,
-      exit: (f, d) => (d.explicit ? `${f.who} menjual habis ${f.ticker}` : `${f.who} keluar dari daftar 5% ${f.ticker}`),
-      big_move: (f, d) => `${f.who} ${d.delta < 0 ? "menjual" : "membeli"} ${Number(d.points).toFixed(2)}% ${f.ticker} dalam satu laporan`,
-      buy_streak: (f, d) => `${f.who} membeli ${f.ticker} ${d.length} laporan berturut-turut`,
-      sell_streak: (f, d) => `${f.who} menjual ${f.ticker} ${d.length} laporan berturut-turut`,
-      shuffle: (f, d) => `${f.who} memindahkan ${nf.format(d.moved)} saham ${f.ticker} antar rekening`,
-      crowd_buy: (f, d) => `${(d.holders || []).length} paus membeli ${f.ticker} dalam 5 laporan`,
-      crowd_sell: (f, d) => `${(d.holders || []).length} paus menjual ${f.ticker} dalam 5 laporan`,
-      spree: (f, d) => `${f.who} bergerak di ${(d.tickers || []).length} saham dalam 5 laporan (${(d.tickers || []).join(", ")})`,
-    },
-  };
-  function flagText(f) {
-    const tpl = (FLAG_TEXT[lang] || FLAG_TEXT.en)[f.rule];
-    if (!tpl) return f.title;
-    try {
-      return tpl({ who: f.holder ? f.holder.display_name : "", ticker: f.ticker || "" }, f.detail || {});
-    } catch (_) {
-      return f.title;
-    }
-  }
+  // Flag text is built from rule + detail (not the stored English title) so it
+  // follows the page language. Templates live in flag-text.js (shared with the digest).
+  const flagText = (f) => window.FlagText.flagText({ ...f, holder_name: f.holder ? f.holder.display_name : "" }, lang);
 
   let lang = "id";
   try { lang = localStorage.getItem("idx_lang") || "id"; } catch (_) { /* storage blocked */ }

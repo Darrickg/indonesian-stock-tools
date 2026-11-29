@@ -4,6 +4,7 @@
 // Pipeline entry point.
 //   node pipeline/run.js migrate
 //   node pipeline/run.js ingest [--from YYYY-MM-DD] [--max-days N] [--summary-file FILE]
+//   node pipeline/run.js digest [--date YYYY-MM-DD] [--lang id|en] [--telegram]
 //   node pipeline/run.js status
 //
 // Env: SUPABASE_DB_URL (or "pglite" for an in-memory database), plus the
@@ -62,10 +63,33 @@ async function main() {
         }
         fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
       }
+    } else if (cmd === "digest") {
+      // Print (and optionally post) the digest for the latest or a given day.
+      // Only posts when the day is recent, so backfills never spam the channel.
+      const { buildDigest, postTelegram } = require("./lib/digest");
+      const digest = await buildDigest(db, { date: arg("--date") || null, lang: arg("--lang") || "id" });
+      if (!digest) {
+        console.log("no report days yet");
+      } else {
+        console.log(digest.text);
+        const ageDays = (Date.now() - Date.parse(`${digest.date}T00:00:00Z`)) / 86400000;
+        if (process.argv.includes("--telegram")) {
+          const token = process.env.TELEGRAM_BOT_TOKEN;
+          const chatId = process.env.TELEGRAM_CHAT_ID;
+          if (!token || !chatId) {
+            console.log("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set; not posting");
+          } else if (ageDays > 4 && !arg("--date")) {
+            console.log(`latest day ${digest.date} is ${Math.floor(ageDays)} days old; not posting`);
+          } else {
+            await postTelegram(digest.text, { token, chatId });
+            console.log("posted to Telegram");
+          }
+        }
+      }
     } else if (cmd === "status") {
       console.log(JSON.stringify(await status(db), null, 1));
     } else {
-      console.error("usage: run.js migrate | ingest [--from DATE] [--max-days N] | status");
+      console.error("usage: run.js migrate | ingest [--from DATE] [--max-days N] | digest [--date D] [--lang L] [--telegram] | status");
       process.exitCode = 2;
     }
   } finally {
