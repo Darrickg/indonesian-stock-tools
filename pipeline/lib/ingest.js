@@ -289,8 +289,14 @@ async function applyDay(db, state, file, parsed, opts) {
   }
 
   const { resolved, links, creates, pendingNew } = resolveHolders(state, positions, date);
-  const checks = { positions: positions.length, rows: parsed.rows.length, tickers: new Set(positions.map((p) => p.ticker)).size,
+  const withTotal = positions.filter((p) => p.reported_total !== null && p.reported_total !== undefined && p.shares > 0);
+  const balanced = withTotal.filter((p) => p.shares === p.reported_total).length;
+  const balance = { with_total: withTotal.length, balanced, rate: withTotal.length ? Math.round((balanced / withTotal.length) * 10000) / 10000 : null };
+  const checks = { balance, positions: positions.length, rows: parsed.rows.length, tickers: new Set(positions.map((p) => p.ticker)).size,
     prev_date: parsed.prevDate, prev_day_ingested: prevDay, new_holders: creates.size, linked_names: links.length, warnings: [] };
+  if (balance.rate !== null && balance.rate < 0.85) {
+    checks.warnings.push(`only ${(balance.rate * 100).toFixed(1)}% of holders add up to their printed combined totals`);
+  }
   if (prevDay && parsed.prevDate && parsed.prevDate !== prevDay) {
     checks.warnings.push(`file compares against ${parsed.prevDate} but the last ingested day is ${prevDay} (missing day?)`);
   }
@@ -483,9 +489,10 @@ async function applyDay(db, state, file, parsed, opts) {
          name = case when excluded.name is not null and excluded.last_seen >= tickers.last_seen then excluded.name else tickers.name end`);
 
     await q.query(
-      `insert into report_days (report_date, prev_date, source_file_id, holders, positions, tickers, events, flags)
-       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [date, parsed.prevDate, file.id, ids.length, merged.filter((p) => p.shares > 0).length, checks.tickers, events.length, flags.length],
+      `insert into report_days (report_date, prev_date, source_file_id, holders, positions, tickers, events, flags, balance_rate, source_format)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [date, parsed.prevDate, file.id, ids.length, merged.filter((p) => p.shares > 0).length, checks.tickers, events.length, flags.length,
+        balance.rate, file.format],
     );
     await q.query(
       `update source_files set status = 'ingested', checks = $2, error = null, parser_version = $3,

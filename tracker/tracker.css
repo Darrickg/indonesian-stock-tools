@@ -148,3 +148,6 @@ th button:focus-visible { outline: 2px solid var(--accent); }
 .foot { color: var(--muted); font-size: 0.8rem; margin-top: 1rem; }
 .more { margin-top: 0.6rem; }
 .more button { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; }
+.quality { font: 500 0.75rem "IBM Plex Mono", monospace; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--muted); cursor: help; }
+.quality.good::before { content: "✓ "; color: var(--good); }
+.quality.fair::before { content: "~ "; color: var(--st-serious); }

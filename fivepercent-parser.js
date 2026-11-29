@@ -729,7 +729,7 @@ function sameOwnerEntity(a, b) {
   return ratio >= 0.75;
 }
 
-function storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChange) {
+function storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChange, sharesTotal = null) {
   if (!ticker || !ownerRaw) {
     return;
   }
@@ -737,11 +737,18 @@ function storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChan
   const [, ownerKey] = normalizeOwnerKey(ownerRaw);
   const key = `${ticker}\u0000${ownerKey}`;
   const prev = state.groupHints.get(key) || {};
+  // Combined totals printed for this owner's block(s) ("Saham Gabungan Per
+  // Investor"), distinct values only: duplicated blocks repeat the same total.
+  const totals = [...(prev.totals || [])];
+  if (sharesTotal !== null && sharesTotal !== undefined && !totals.includes(sharesTotal)) {
+    totals.push(sharesTotal);
+  }
 
   state.groupHints.set(key, {
     pct_owned: pctOwned !== null && pctOwned !== undefined ? pctOwned : prev.pct_owned ?? null,
     pct_change: pctChange !== null && pctChange !== undefined ? pctChange : prev.pct_change ?? null,
     shares_change: sharesChange !== null && sharesChange !== undefined ? sharesChange : prev.shares_change ?? null,
+    totals,
   });
 }
 
@@ -909,8 +916,11 @@ function rowsFromLines(lines, state) {
           looksLikeNumericInt(cells.shares_total_prev || "") ||
           looksLikeNumericInt(cells.shares_prev || ""));
 
+      const totalCurrRaw = cleanText(cells.shares_total_curr || "");
+      const sharesTotalCurr = looksLikeNumericInt(totalCurrRaw) ? parseShareInt(totalCurrRaw) : null;
+
       if (looksLikeSummaryOnlyRow) {
-        storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChange);
+        storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChange, sharesTotalCurr);
         continue;
       }
 
@@ -921,7 +931,7 @@ function rowsFromLines(lines, state) {
         continue;
       }
 
-      storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChange);
+      storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChange, sharesTotalCurr);
 
       out.push({
         ticker,
@@ -1345,7 +1355,9 @@ function rowsFromSheetRows(sheetRows, state) {
         return;
       }
 
-      storeGroupHint(state, record.ticker, record.ownerRaw, pctOwned, pctChange, sharesChange);
+      const blockTotal = record.totalCurr.state === "values" ? record.totalCurr.values[0] : null;
+      storeGroupHint(state, record.ticker, record.ownerRaw, pctOwned, pctChange, sharesChange,
+        index === 0 ? blockTotal : null);
 
       out.push({
         ticker: record.ticker,
@@ -1696,6 +1708,7 @@ function buildPositions(rows, groupHints = new Map()) {
       pct_change: single
         ? entries[0].pct_change ?? (hint ? hint.pct_change ?? null : null)
         : pickGroupPct([...entries.map((e) => e.pct_change), hint ? hint.pct_change : null]),
+      reported_total: hint && hint.totals && hint.totals.length ? hint.totals.reduce((a, b) => a + b, 0) : null,
     });
   }
 

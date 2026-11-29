@@ -33,6 +33,7 @@
       rule: "Rule", rule_all: "All rules", top8: "Showing the 8 largest holders; all are in the table.",
       chartNote: "Each line is one holder's reported % of the company. Lines end when a holder leaves the 5% list.",
       pctAxis: "% of company",
+      quality: "Data check", qualityHelp: "Share of holders whose accounts add up to the combined total printed in the report. XLSX reports are close to 100%; older PDF reports are around 90%, so some PDF-era holdings may sit under the wrong name.",
     },
     id: {
       eyebrow: "Indonesia Stock Tools", langLabel: "Bahasa", title: "Pelacak Paus IDX",
@@ -59,6 +60,7 @@
       rule: "Aturan", rule_all: "Semua aturan", top8: "Menampilkan 8 pemegang terbesar; semuanya ada di tabel.",
       chartNote: "Setiap garis adalah % kepemilikan satu pemegang menurut laporan. Garis berhenti saat pemegang keluar dari daftar 5%.",
       pctAxis: "% perusahaan",
+      quality: "Cek data", qualityHelp: "Persentase pemegang yang total rekeningnya sama dengan saham gabungan di laporan. Laporan XLSX mendekati 100%; laporan PDF lama sekitar 90%, jadi sebagian kepemilikan era PDF bisa tercatat atas nama yang salah.",
     },
   };
   const RULES = {
@@ -191,7 +193,7 @@
   // ---------- feed ----------
   let daysCache = null;
   async function reportDays() {
-    if (!daysCache) daysCache = await api("report_days?select=report_date,prev_date,events,flags,holders&order=report_date.desc&limit=1000");
+    if (!daysCache) daysCache = await api("report_days?select=report_date,prev_date,events,flags,holders,balance_rate,source_format&order=report_date.desc&limit=1000");
     return daysCache;
   }
 
@@ -215,6 +217,7 @@
         <h2>${esc(t("reportDay"))} ${esc(fmtDate(day.report_date))}</h2>
         <button type="button" id="day-next" ${idx === 0 ? "disabled" : ""}>${esc(t("next"))}</button>
         <span class="muted">${day.prev_date ? `${esc(t("vsPrev"))} ${esc(fmtDate(day.prev_date))}` : ""}</span>
+        ${day.balance_rate !== null && day.balance_rate !== undefined ? `<span class="quality ${day.balance_rate >= 0.97 ? "good" : "fair"}" title="${esc(t("qualityHelp"))}">${esc(t("quality"))}: ${(day.balance_rate * 100).toFixed(1)}% · ${esc((day.source_format || "").toUpperCase())}</span>` : ""}
       </div>
       <div class="tiles">
         ${[["tileEvents", events.length], ["tileFlags", flags.length], ["tileNew", count("new")], ["tileExit", count("exit")],
