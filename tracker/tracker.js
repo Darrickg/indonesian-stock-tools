@@ -11,7 +11,10 @@
     en: {
       eyebrow: "Indonesia Stock Tools", langLabel: "Language", title: "IDX Whale Tracker",
       subtitle: "Every trading day: who crossed 5%, who left, and who keeps buying or selling.",
-      navFeed: "Daily feed", navFlags: "Flags", navReader: "5% file reader",
+      navFeed: "Daily feed", navFlags: "Flags", navMovers: "Movers", navReader: "5% file reader",
+      moversTitle: (a, b) => `Biggest moves over the last 30 report days (${a} – ${b})`,
+      accumulators: "Accumulating", distributors: "Reducing", colMove: "% change", colNet: "Net shares",
+      colDays: "Buy / sell days", colLast: "Last move",
       searchPlaceholder: "Ticker, company or holder", disclaimerTitle: "Disclaimer",
       disclaimer: 'Built from KSEI/IDX "holders above 5%" reports. Names are matched automatically and may be wrong; percentages and changes are as reported and can contain errors. History before June 2026 is read from PDF reports, where some accounts can end up under the wrong holder name. Not investment advice.',
       builtBy: "Built by", loading: "Loading…", error: "Could not load data.", empty: "Nothing here yet.",
@@ -38,7 +41,10 @@
     id: {
       eyebrow: "Indonesia Stock Tools", langLabel: "Bahasa", title: "Pelacak Paus IDX",
       subtitle: "Setiap hari bursa: siapa yang menembus 5%, siapa yang keluar, dan siapa yang terus membeli atau menjual.",
-      navFeed: "Ringkasan harian", navFlags: "Sorotan", navReader: "Pembaca file 5%",
+      navFeed: "Ringkasan harian", navFlags: "Sorotan", navMovers: "Pergerakan", navReader: "Pembaca file 5%",
+      moversTitle: (a, b) => `Pergerakan terbesar dalam 30 hari laporan terakhir (${a} – ${b})`,
+      accumulators: "Menambah", distributors: "Mengurangi", colMove: "Perubahan %", colNet: "Saham bersih",
+      colDays: "Hari beli / jual", colLast: "Gerakan terakhir",
       searchPlaceholder: "Kode, emiten, atau pemegang", disclaimerTitle: "Disclaimer",
       disclaimer: 'Dibangun dari laporan KSEI/IDX "pemegang saham di atas 5%". Nama dicocokkan otomatis dan bisa keliru; persentase dan perubahan sesuai laporan dan bisa mengandung kesalahan. Data sebelum Juni 2026 dibaca dari laporan PDF, sehingga sebagian rekening bisa tercatat atas nama pemegang yang salah. Bukan saran investasi.',
       builtBy: "Dibuat oleh", loading: "Memuat…", error: "Gagal memuat data.", empty: "Belum ada data.",
@@ -274,6 +280,29 @@
     draw();
   }
 
+  // ---------- movers ----------
+  async function renderMovers() {
+    setLoading();
+    const rows = await api("movers_30d?select=*&limit=20000");
+    if (!rows.length) { view.innerHTML = `<p class="empty">${esc(t("noData"))}</p>`; return; }
+    const withMove = rows.filter((r) => r.pct_start !== null && r.pct_end !== null)
+      .map((r) => ({ ...r, move: r.pct_end - r.pct_start }));
+    const up = withMove.filter((r) => r.move > 0).sort((a, b) => b.move - a.move).slice(0, 25);
+    const down = withMove.filter((r) => r.move < 0).sort((a, b) => a.move - b.move).slice(0, 25);
+    const table = (list) => list.length ? `<div class="table-wrap"><table><thead><tr>
+        <th>${esc(t("colTicker"))}</th><th>${esc(t("colHolder"))}</th><th class="r">${esc(t("colMove"))}</th>
+        <th class="r">${esc(t("colNet"))}</th><th class="r">${esc(t("colDays"))}</th><th>${esc(t("colLast"))}</th></tr></thead><tbody>
+        ${list.map((r) => `<tr><td>${tickerLink(r.ticker)}</td><td>${holderLink({ id: r.holder_id, display_name: r.holder_name })}</td>
+          <td class="r num ${signClass(r.move)}">${esc(fmtPct(r.pct_start))} → ${esc(fmtPct(r.pct_end))}</td>
+          <td class="r num ${signClass(r.net_shares)}">${esc(fmtSigned(r.net_shares))}</td>
+          <td class="r num">${r.buy_days} / ${r.sell_days}</td><td class="num">${esc(fmtDate(r.last_move))}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="empty">${esc(t("empty"))}</p>`;
+    const titleFn = I18N[lang].moversTitle || I18N.en.moversTitle;
+    view.innerHTML = `<p class="muted">${esc(titleFn(fmtDate(rows[0].window_start), fmtDate(rows[0].window_end)))}</p>
+      <section class="card"><h2>▲ ${esc(t("accumulators"))}<span class="count">${up.length}</span></h2>${table(up)}</section>
+      <section class="card"><h2>▼ ${esc(t("distributors"))}<span class="count">${down.length}</span></h2>${table(down)}</section>`;
+  }
+
   // ---------- ownership chart ----------
   function ownershipChart(series, lastDay) {
     // series: [{ id, name, color, intervals: [{from, to, pct}] }]
@@ -494,6 +523,7 @@
     tooltip.hidden = true;
     try {
       if (section === "flags") await renderFlags();
+      else if (section === "movers") await renderMovers();
       else if (section === "ticker" && parts[1]) await renderTicker(parts[1]);
       else if (section === "holder" && parts[1]) await renderHolder(parts[1]);
       else if (section === "search" && parts[1]) await renderSearch(parts[1]);
