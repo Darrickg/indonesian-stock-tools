@@ -39,7 +39,8 @@ test("PDF and XLSX of the same day agree on most ticker totals", { skip, timeout
   }
   const rate = equal / tx.size;
   console.log(`# PDF/XLSX ticker totals equal: ${equal}/${tx.size} (${(rate * 100).toFixed(1)}%)`);
-  assert.ok(rate >= 0.94, `only ${(rate * 100).toFixed(1)}% of tickers agree`);
+  // 94.2% at the start of 2026-11-29; 99.4% after total-based attribution and repairs.
+  assert.ok(rate >= 0.99, `only ${(rate * 100).toFixed(1)}% of tickers agree`);
 
   // Holder level: same ticker + owner and the same share count.
   const byHolder = (r) => new Map(parser.buildPositions(r.rows, r.groupHints).map((h) => [`${h.ticker}|${h.owner_key}`, h.shares]));
@@ -53,6 +54,7 @@ test("PDF and XLSX of the same day agree on most ticker totals", { skip, timeout
   }
   const holderRate = same / hx.size;
   console.log(`# PDF/XLSX holders equal: ${same}/${hx.size} (${(holderRate * 100).toFixed(1)}%)`);
-  // 92.2% before block assignment by printed totals (2026-11-29), 96.4% after.
-  assert.ok(holderRate >= 0.96, `only ${(holderRate * 100).toFixed(1)}% of holders agree`);
+  // 92.2% before block assignment by printed totals (2026-11-29), 98.2% after
+  // adding clipped-value and single-duplicate repairs against the same totals.
+  assert.ok(holderRate >= 0.98, `only ${(holderRate * 100).toFixed(1)}% of holders agree`);
 });

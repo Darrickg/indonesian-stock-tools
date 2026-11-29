@@ -41,9 +41,11 @@ const expected = {
       assert.strictEqual(asli.entries[1].shares_change, -3920000000);
       assert.strictEqual(asli.total.shares_change, 0);
 
+      // The PDF cell reads "2" (clipped "2,000"); the printed combined total
+      // 588,769,000 proves 2,000.
       const bapi = findGroup(payload, "BAPI", "HIMAWAN SUTANTO");
-      assert.strictEqual(bapi.entries[0].shares_owned, 2);
-      assert.strictEqual(bapi.total.shares_owned, 588767002);
+      assert.strictEqual(bapi.entries[0].shares_owned, 2000);
+      assert.strictEqual(bapi.total.shares_owned, 588769000);
     },
   },
   "fivepercenttestfixesagain.pdf": {

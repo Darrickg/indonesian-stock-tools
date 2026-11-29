@@ -1574,8 +1574,8 @@ function buildPayload(rows, groupHints = new Map()) {
         continue;
       }
 
-      const entries = dropRepeatedBlocks(grouped.get(ticker).get(ownerKey));
       const hint = groupHints.get(key) || null;
+      const entries = repairClippedByTotal(dropRepeatedBlocks(grouped.get(ticker).get(ownerKey), groupTotal(hint)), groupTotal(hint));
       const items = entries.map((entry) => ({
         sekuritas: firstLine(entry.sekuritas_raw) || cleanText(entry.sekuritas_raw) || "-",
         shares_owned: entry.shares_owned,
@@ -1627,7 +1627,7 @@ function buildPayload(rows, groupHints = new Map()) {
 // same combined total). When every account row of a group occurs an exact
 // multiple k >= 2 times, keep one copy so the holding isn't counted k times.
 // Seen in Feb–Jun 2026 files (~50 groups per file); fixed by KSEI by Nov 2026.
-function dropRepeatedBlocks(entries) {
+function dropRepeatedBlocks(entries, reportedTotal = null) {
   if (entries.length < 2) {
     return entries;
   }
@@ -1638,10 +1638,13 @@ function dropRepeatedBlocks(entries) {
   }
   const values = [...counts.values()];
   // One account listed twice is ambiguous (UOB KAY HIAN on EDGE really holds two
-  // equal accounts at one broker, confirmed by its combined total), so only a
-  // repeated set of at least two different accounts counts as a duplicate block.
+  // equal accounts at one broker, confirmed by its combined total), so a single
+  // repeated account is only deduplicated when the printed total equals one copy.
   if (values.length < 2) {
-    return entries;
+    const one = entries[0].shares_owned;
+    if (!(reportedTotal !== null && reportedTotal !== undefined && one === reportedTotal && one * entries.length !== reportedTotal)) {
+      return entries;
+    }
   }
   const gcd = (a, b) => (b ? gcd(b, a % b) : a);
   const k = values.reduce(gcd);
@@ -1656,6 +1659,47 @@ function dropRepeatedBlocks(entries) {
     return n < counts.get(key) / k;
   });
 }
+
+// PDF cells can lose trailing thousand groups ("117" for 117,000). When the
+// owner's printed combined total is known, multiply the subset of small
+// values (< 1000) that makes the accounts add up to it exactly.
+function repairClippedByTotal(entries, reportedTotal) {
+  if (reportedTotal === null || reportedTotal === undefined) {
+    return entries;
+  }
+  const sum = entries.reduce((a, e) => a + (e.shares_owned || 0), 0);
+  if (sum === reportedTotal) {
+    return entries;
+  }
+  const small = entries.map((e, i) => i).filter((i) => entries[i].shares_owned > 0 && entries[i].shares_owned < 1000);
+  if (!small.length || small.length > 10) {
+    return entries;
+  }
+  for (let mask = 1; mask < 1 << small.length; mask += 1) {
+    let candidate = sum;
+    for (let b = 0; b < small.length; b += 1) {
+      if (mask & (1 << b)) {
+        candidate += entries[small[b]].shares_owned * 999;
+      }
+    }
+    if (candidate === reportedTotal) {
+      return entries.map((e, i) => {
+        const b = small.indexOf(i);
+        if (b === -1 || !(mask & (1 << b))) {
+          return e;
+        }
+        const scaled = { ...e, shares_owned: e.shares_owned * 1000 };
+        if (e.shares_change === e.shares_owned) {
+          scaled.shares_change = scaled.shares_owned; // newly opened account
+        }
+        return scaled;
+      });
+    }
+  }
+  return entries;
+}
+
+const groupTotal = (hint) => (hint && hint.totals && hint.totals.length ? hint.totals.reduce((a, b) => a + b, 0) : null);
 
 // Every holder group in a file (not only the changed ones that buildPayload
 // keeps), with account rows and owner-level totals. Used by the history
@@ -1700,7 +1744,7 @@ function buildPositions(rows, groupHints = new Map()) {
   const positions = [];
   for (const group of grouped.values()) {
     const hint = groupHints.get(`${group.ticker}\u0000${group.ownerKey}`) || null;
-    const entries = dropRepeatedBlocks(group.rows);
+    const entries = repairClippedByTotal(dropRepeatedBlocks(group.rows, groupTotal(hint)), groupTotal(hint));
     const changes = entries.map((e) => e.shares_change).filter((v) => v !== null && v !== undefined);
     const single = entries.length === 1;
     positions.push({
@@ -1723,7 +1767,7 @@ function buildPositions(rows, groupHints = new Map()) {
       pct_change: single
         ? entries[0].pct_change ?? (hint ? hint.pct_change ?? null : null)
         : pickGroupPct([...entries.map((e) => e.pct_change), hint ? hint.pct_change : null]),
-      reported_total: hint && hint.totals && hint.totals.length ? hint.totals.reduce((a, b) => a + b, 0) : null,
+      reported_total: groupTotal(hint),
     });
   }
 
