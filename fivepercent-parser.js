@@ -1634,8 +1634,24 @@ function dropRepeatedBlocks(entries) {
 // keeps), with account rows and owner-level totals. Used by the history
 // pipeline. Totals follow the same rules as buildPayload.
 function buildPositions(rows, groupHints = new Map()) {
+  // PDF rows above a ticker's first owner line have no owner yet; they belong
+  // to that first owner (the next named row of the same ticker).
+  const filled = rows.map((row) => row);
+  for (let i = filled.length - 1, nextOwner = "", nextTicker = ""; i >= 0; i -= 1) {
+    const row = filled[i];
+    if (row.ticker !== nextTicker) {
+      nextOwner = "";
+      nextTicker = row.ticker;
+    }
+    if (cleanText(row.owner_raw)) {
+      nextOwner = row.owner_raw;
+    } else if (nextOwner) {
+      filled[i] = { ...row, owner_raw: nextOwner };
+    }
+  }
+
   const grouped = new Map();
-  for (const row of rows) {
+  for (const row of filled) {
     const [display, ownerKey] = normalizeOwnerKey(row.owner_raw);
     const key = `${row.ticker}\u0000${ownerKey}`;
     if (!grouped.has(key)) {
