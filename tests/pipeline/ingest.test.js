@@ -52,6 +52,15 @@ test("ingests November fixtures, is idempotent, and rebuilds when an earlier day
     assert.ok(row.checks.continuity.rate < 0.05, `continuity ${row.checks.continuity.rate} on ${row.report_date}`);
   }
 
+  // The digest summarizes the latest day in both languages.
+  const { buildDigest } = require("../../pipeline/lib/digest");
+  const digestId = await buildDigest(dbAll, { lang: "id" });
+  assert.strictEqual(digestId.date, "2026-11-26");
+  assert.match(digestId.text, /Pelacak Paus IDX — 26 November 2026/);
+  assert.match(digestId.text, /#\/day\/2026-11-26/);
+  const digestEn = await buildDigest(dbAll, { lang: "en", date: "2026-11-24" });
+  assert.match(digestEn.text, /IDX Whale Tracker — 24 November 2026/);
+
   // Re-running changes nothing.
   const again = await ingest({ db: dbAll, storage: all.storage, log: quiet });
   assert.strictEqual(again.days, 0);
