@@ -324,7 +324,7 @@ function ensureWorker() {
     return parserWorker;
   }
 
-  parserWorker = new Worker("./parser-worker.js?v=jsparser-13");
+  parserWorker = new Worker("./parser-worker.js?v=jsparser-14");
 
   parserWorker.onmessage = (event) => {
     const msg = event.data || {};

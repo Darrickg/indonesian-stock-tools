@@ -8,7 +8,7 @@ function postProgress(jobId, titleKey, detailKey) {
 
 function ensureSharedParser() {
   if (!self.FivePercentParser) {
-    importScripts("./fivepercent-parser.js?v=jsparser-13");
+    importScripts("./fivepercent-parser.js?v=jsparser-14");
   }
   if (!self.FivePercentParser) {
     throw new Error("Could not load the 5% ownership parser.");
@@ -18,7 +18,7 @@ function ensureSharedParser() {
 
 function ensureXlsxParser() {
   if (!self.FivePercentXlsx) {
-    importScripts("./fivepercent-xlsx.js?v=jsparser-13");
+    importScripts("./fivepercent-xlsx.js?v=jsparser-14");
   }
   if (!self.FivePercentXlsx || typeof self.FivePercentXlsx.readWorkbook !== "function") {
     throw new Error("Could not load the XLSX parser.");

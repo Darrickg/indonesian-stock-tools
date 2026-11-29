@@ -95,7 +95,7 @@ const expected = {
     schemaCount: 1,
     summary: {
       groups: 44,
-      rows: 106,
+      rows: 104,
       tickers: 34,
       changed_rows: 91,
       total_rows: 3057,
@@ -110,13 +110,20 @@ const expected = {
 
       const enrg = findGroup(payload, "ENRG", "PT MAYBANK SEKURITAS INDONESIA - REGISTRAR");
       assert.strictEqual(enrg.total.shares_change, -42900);
+
+      // KSEI listed MNC Sekuritas twice (blocks 966/967, identical accounts);
+      // the combined total in the file is 8,833,484,300, not double that.
+      const kpig = findGroup(payload, "KPIG", "PT. MNC SEKURITAS");
+      assert.strictEqual(kpig.entries.length, 2);
+      assert.strictEqual(kpig.total.shares_owned, 8833484300);
+      assert.strictEqual(kpig.total.shares_change, 2400616200);
     },
   },
   "peng-06-18-00013-lima-persen.xlsx": {
     schemaCount: 1,
     summary: {
       groups: 63,
-      rows: 157,
+      rows: 155,
       tickers: 54,
       changed_rows: 124,
       total_rows: 3059,
@@ -173,7 +180,7 @@ const expected = {
     schemaCount: 1,
     summary: {
       groups: 59,
-      rows: 186,
+      rows: 184,
       tickers: 48,
       changed_rows: 111,
       total_rows: 3166,
