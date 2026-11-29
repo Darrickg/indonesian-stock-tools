@@ -16,7 +16,7 @@
       accumulators: "Accumulating", distributors: "Reducing", colMove: "% change", colNet: "Net shares",
       colDays: "Buy / sell days", colLast: "Last move",
       searchPlaceholder: "Ticker, company or holder", disclaimerTitle: "Disclaimer",
-      disclaimer: 'Built from KSEI/IDX "holders above 5%" reports. Names are matched automatically and may be wrong; percentages and changes are as reported and can contain errors. History before June 2026 is read from PDF reports, where some accounts can end up under the wrong holder name. Not investment advice.',
+      disclaimer: 'Built from KSEI/IDX "holders above 5%" reports. Names are matched automatically and may be wrong; percentages and changes are as reported and can contain errors. History before June 2026 is read from PDF reports; about 1% of holdings there may be attributed imperfectly. Not investment advice.',
       builtBy: "Built by", loading: "Loading…", error: "Could not load data.", empty: "Nothing here yet.",
       noData: "No report days have been ingested yet.", dataThrough: "data through",
       reportDay: "Report day", prev: "← Previous", next: "Next →", vsPrev: "compared with",
@@ -36,7 +36,7 @@
       rule: "Rule", rule_all: "All rules", top8: "Showing the 8 largest holders; all are in the table.",
       chartNote: "Each line is one holder's reported % of the company. Lines end when a holder leaves the 5% list.",
       pctAxis: "% of company",
-      quality: "Data check", qualityHelp: "Share of holders whose accounts add up to the combined total printed in the report. XLSX reports are close to 100%; older PDF reports are around 90%, so some PDF-era holdings may sit under the wrong name.",
+      quality: "Data check", qualityHelp: "Share of holders whose accounts add up to the combined total printed in the report (typically 98.5–100%). Lower values mean some holdings that day may be attributed imperfectly.",
     },
     id: {
       eyebrow: "Indonesia Stock Tools", langLabel: "Bahasa", title: "Pelacak Paus IDX",
@@ -46,7 +46,7 @@
       accumulators: "Menambah", distributors: "Mengurangi", colMove: "Perubahan %", colNet: "Saham bersih",
       colDays: "Hari beli / jual", colLast: "Gerakan terakhir",
       searchPlaceholder: "Kode, emiten, atau pemegang", disclaimerTitle: "Disclaimer",
-      disclaimer: 'Dibangun dari laporan KSEI/IDX "pemegang saham di atas 5%". Nama dicocokkan otomatis dan bisa keliru; persentase dan perubahan sesuai laporan dan bisa mengandung kesalahan. Data sebelum Juni 2026 dibaca dari laporan PDF, sehingga sebagian rekening bisa tercatat atas nama pemegang yang salah. Bukan saran investasi.',
+      disclaimer: 'Dibangun dari laporan KSEI/IDX "pemegang saham di atas 5%". Nama dicocokkan otomatis dan bisa keliru; persentase dan perubahan sesuai laporan dan bisa mengandung kesalahan. Data sebelum Juni 2026 dibaca dari laporan PDF; sekitar 1% kepemilikan di periode itu mungkin tidak tercatat sempurna. Bukan saran investasi.',
       builtBy: "Dibuat oleh", loading: "Memuat…", error: "Gagal memuat data.", empty: "Belum ada data.",
       noData: "Belum ada hari laporan yang dimuat.", dataThrough: "data sampai",
       reportDay: "Hari laporan", prev: "← Sebelumnya", next: "Berikutnya →", vsPrev: "dibanding",
@@ -66,7 +66,7 @@
       rule: "Aturan", rule_all: "Semua aturan", top8: "Menampilkan 8 pemegang terbesar; semuanya ada di tabel.",
       chartNote: "Setiap garis adalah % kepemilikan satu pemegang menurut laporan. Garis berhenti saat pemegang keluar dari daftar 5%.",
       pctAxis: "% perusahaan",
-      quality: "Cek data", qualityHelp: "Persentase pemegang yang total rekeningnya sama dengan saham gabungan di laporan. Laporan XLSX mendekati 100%; laporan PDF lama sekitar 90%, jadi sebagian kepemilikan era PDF bisa tercatat atas nama yang salah.",
+      quality: "Cek data", qualityHelp: "Persentase pemegang yang total rekeningnya sama dengan saham gabungan di laporan (umumnya 98,5–100%). Nilai lebih rendah berarti sebagian kepemilikan hari itu mungkin tidak tercatat sempurna.",
     },
   };
   const RULES = {
@@ -225,7 +225,7 @@
         <input type="date" id="day-pick" aria-label="${esc(t("reportDay"))}" value="${esc(day.report_date)}"
           min="${esc(days[days.length - 1].report_date)}" max="${esc(days[0].report_date)}">
         <span class="muted">${day.prev_date ? `${esc(t("vsPrev"))} ${esc(fmtDate(day.prev_date))}` : ""}</span>
-        ${day.balance_rate !== null && day.balance_rate !== undefined ? `<span class="quality ${day.balance_rate >= 0.97 ? "good" : "fair"}" title="${esc(t("qualityHelp"))}">${esc(t("quality"))}: ${(day.balance_rate * 100).toFixed(1)}% · ${esc((day.source_format || "").toUpperCase())}</span>` : ""}
+        ${day.balance_rate !== null && day.balance_rate !== undefined ? `<span class="quality ${day.balance_rate >= 0.98 ? "good" : "fair"}" title="${esc(t("qualityHelp"))}">${esc(t("quality"))}: ${(day.balance_rate * 100).toFixed(1)}% · ${esc((day.source_format || "").toUpperCase())}</span>` : ""}
       </div>
       <div class="tiles">
         ${[["tileEvents", events.length], ["tileFlags", flags.length], ["tileNew", count("new")], ["tileExit", count("exit")],
