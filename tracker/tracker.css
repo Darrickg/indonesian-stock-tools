@@ -86,7 +86,7 @@ h1 { font-size: clamp(1.7rem, 4vw, 2.4rem); margin: 0.4rem 0 0.2rem; }
 
 .day-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 1rem; }
 .day-bar h2 { margin: 0; font-size: 1.3rem; }
-.day-bar button, .chip, .day-bar select {
+.day-bar button, .chip, .day-bar select, .day-bar input[type="date"] {
   border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px;
   padding: 6px 10px; font: 500 0.85rem "Space Grotesk", sans-serif; cursor: pointer;
 }

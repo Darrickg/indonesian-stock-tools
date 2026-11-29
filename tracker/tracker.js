@@ -222,6 +222,8 @@
         <button type="button" id="day-prev" ${idx >= days.length - 1 ? "disabled" : ""}>${esc(t("prev"))}</button>
         <h2>${esc(t("reportDay"))} ${esc(fmtDate(day.report_date))}</h2>
         <button type="button" id="day-next" ${idx === 0 ? "disabled" : ""}>${esc(t("next"))}</button>
+        <input type="date" id="day-pick" aria-label="${esc(t("reportDay"))}" value="${esc(day.report_date)}"
+          min="${esc(days[days.length - 1].report_date)}" max="${esc(days[0].report_date)}">
         <span class="muted">${day.prev_date ? `${esc(t("vsPrev"))} ${esc(fmtDate(day.prev_date))}` : ""}</span>
         ${day.balance_rate !== null && day.balance_rate !== undefined ? `<span class="quality ${day.balance_rate >= 0.97 ? "good" : "fair"}" title="${esc(t("qualityHelp"))}">${esc(t("quality"))}: ${(day.balance_rate * 100).toFixed(1)}% · ${esc((day.source_format || "").toUpperCase())}</span>` : ""}
       </div>
@@ -253,6 +255,13 @@
       draw();
     }));
     draw();
+    document.getElementById("day-pick").onchange = (ev) => {
+      const want = ev.target.value;
+      if (!want) return;
+      // Nearest report day on or before the picked date (else the earliest).
+      const hit = days.find((d) => d.report_date <= want) || days[days.length - 1];
+      location.hash = hit.report_date === days[0].report_date ? "#/" : `#/day/${hit.report_date}`;
+    };
     document.getElementById("day-prev").onclick = () => { location.hash = `#/day/${days[idx + 1].report_date}`; };
     document.getElementById("day-next").onclick = () => { location.hash = idx === 1 ? "#/" : `#/day/${days[idx - 1].report_date}`; };
   }
