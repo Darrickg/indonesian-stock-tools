@@ -33,7 +33,14 @@ async function status(db) {
      where status = 'ingested' and jsonb_array_length(coalesce(checks->'warnings', '[]'::jsonb)) > 0
      order by report_date desc limit 20`,
   );
-  return { days, files, rejected, warnings };
+  // Report days whose file compares against a day we don't have (IDX never
+  // listed it, or it was rejected).
+  const gaps = await q(
+    `select r.prev_date as missing, r.report_date as noticed_on from report_days r
+     where r.prev_date is not null and not exists (select 1 from report_days p where p.report_date = r.prev_date)
+     and r.report_date > (select min(report_date) from report_days) order by 1`,
+  );
+  return { days, files, rejected, gaps, warnings };
 }
 
 async function main() {
