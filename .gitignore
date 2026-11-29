@@ -3,4 +3,5 @@ __pycache__
 node_modules/
 long-term-memory/
 .codex
+CLAUDE.md
 notes.md
