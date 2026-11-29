@@ -258,6 +258,17 @@ function checkFile(parsed, positions, state, minPositions) {
   if (parsed.prevDate && parsed.reportDate && parsed.prevDate >= parsed.reportDate) {
     errors.push(`previous date ${parsed.prevDate} is not before report date ${parsed.reportDate}`);
   }
+  // KSEI occasionally publishes an incomplete report with the previous-day
+  // columns blank (e.g. 1 Jul 2024: 21 pages instead of ~29, every holder
+  // "new"). With history to compare against, that would fake thousands of
+  // new holders and exits, so reject it; the next file resynchronises.
+  if (lastDay) {
+    const held = positions.filter((p) => p.shares > 0 && p.change !== null && p.change !== undefined);
+    const fromZero = held.filter((p) => p.shares - p.change === 0).length;
+    if (held.length && fromZero / held.length > 0.5) {
+      errors.push(`previous-day figures are blank for ${Math.round((fromZero / held.length) * 100)}% of holders (incomplete report?)`);
+    }
+  }
   return errors;
 }
 
