@@ -23,7 +23,7 @@
       sev_high: "High", sev_notable: "Notable", sev_info: "Info",
       colTicker: "Ticker", colHolder: "Holder", colType: "Type", colChange: "Shares change", colShares: "Shares after",
       colPct: "% before → after", colSince: "Since", colPctNow: "%", colSharesNow: "Shares", colDate: "Date",
-      colKind: "Kind", colAccounts: "Accounts",
+      colKind: "Kind", colAccounts: "Accounts", colCompany: "Company",
       currentHolders: "Current 5%+ holders", ownershipOverTime: "5%+ ownership over time", history: "Changes",
       flagsFor: "Flags", holdings: "Current 5%+ holdings", otherNames: "Also reported as",
       firstSeen: "first seen", lastSeen: "last seen", kind_person: "Person", kind_company: "Company",
@@ -49,7 +49,7 @@
       sev_high: "Tinggi", sev_notable: "Penting", sev_info: "Info",
       colTicker: "Kode", colHolder: "Pemegang", colType: "Jenis", colChange: "Perubahan saham", colShares: "Saham setelah",
       colPct: "% sebelum → sesudah", colSince: "Sejak", colPctNow: "%", colSharesNow: "Saham", colDate: "Tanggal",
-      colKind: "Jenis", colAccounts: "Rekening",
+      colKind: "Jenis", colAccounts: "Rekening", colCompany: "Emiten",
       currentHolders: "Pemegang 5%+ saat ini", ownershipOverTime: "Kepemilikan 5%+ dari waktu ke waktu", history: "Perubahan",
       flagsFor: "Sorotan", holdings: "Kepemilikan 5%+ saat ini", otherNames: "Juga dilaporkan sebagai",
       firstSeen: "pertama terlihat", lastSeen: "terakhir terlihat", kind_person: "Perorangan", kind_company: "Perusahaan",
@@ -422,13 +422,20 @@
     setLoading();
     const [holders, positions, events, flags, names] = await Promise.all([
       api(`holders?select=*&id=eq.${Number(id)}`),
-      api(`positions?select=*&holder_id=eq.${Number(id)}&valid_to=is.null&order=pct.desc.nullslast`),
+      api(`positions?select=*&holder_id=eq.${Number(id)}&order=valid_from&limit=5000`),
       api(`events?select=*&holder_id=eq.${Number(id)}&order=report_date.desc&limit=300`),
       api(`flags?select=*&holder_id=eq.${Number(id)}&order=report_date.desc&limit=200`),
       api(`holder_names?select=name,first_seen,last_seen&holder_id=eq.${Number(id)}&order=last_seen.desc`),
     ]);
     const h = holders[0];
     if (!h) { view.innerHTML = `<p class="empty">${esc(t("noResults"))}</p>`; return; }
+    const byTicker = new Map();
+    for (const p of positions) {
+      if (!byTicker.has(p.ticker)) byTicker.set(p.ticker, []);
+      byTicker.get(p.ticker).push({ from: p.valid_from, to: p.valid_to, pct: p.pct, shares: p.shares });
+    }
+    const holdings = [...byTicker].map(([ticker, ivs]) => ({ ticker, cur: ivs.find((i) => !i.to), since: heldSince(ivs) }))
+      .filter((x) => x.cur).sort((a, b) => (b.cur.pct || 0) - (a.cur.pct || 0));
     const others = names.filter((n) => n.name !== h.display_name);
     view.innerHTML = `
       <div class="entity-head"><h2>${esc(h.display_name)}</h2>
@@ -436,11 +443,11 @@
           <span>${esc(t("firstSeen"))} ${esc(fmtDate(h.first_seen))}</span><span>${esc(t("lastSeen"))} ${esc(fmtDate(h.last_seen))}</span></div></div>
       ${others.length ? `<p class="muted" style="font-size:.85rem;margin-top:-.4rem">${esc(t("otherNames"))}: ${others.slice(0, 8).map((n) => esc(n.name)).join(" · ")}</p>` : ""}
       <div class="grid-2">
-        <section class="card"><h2>${esc(t("holdings"))}<span class="count">${positions.length}</span></h2>
-          ${positions.length ? `<div class="table-wrap"><table><thead><tr><th>${esc(t("colTicker"))}</th><th class="r">${esc(t("colSharesNow"))}</th>
-            <th class="r">${esc(t("colPctNow"))}</th><th>${esc(t("colSince"))}</th></tr></thead><tbody>
-            ${positions.map((p) => `<tr><td>${tickerLink(p.ticker)}</td><td class="r num">${fmtInt(p.shares)}</td>
-              <td class="r num">${fmtPct(p.pct)}</td><td class="num">${esc(fmtDate(p.valid_from))}</td></tr>`).join("")}
+        <section class="card"><h2>${esc(t("holdings"))}<span class="count">${holdings.length}</span></h2>
+          ${holdings.length ? `<div class="table-wrap"><table><thead><tr><th>${esc(t("colTicker"))}</th><th>${esc(t("colCompany"))}</th>
+            <th class="r">${esc(t("colSharesNow"))}</th><th class="r">${esc(t("colPctNow"))}</th><th>${esc(t("colSince"))}</th></tr></thead><tbody>
+            ${holdings.map((x) => `<tr><td>${tickerLink(x.ticker)}</td><td class="muted">${esc(tickerNames.get(x.ticker) || "")}</td>
+              <td class="r num">${fmtInt(x.cur.shares)}</td><td class="r num">${fmtPct(x.cur.pct)}</td><td class="num">${esc(fmtDate(x.since))}</td></tr>`).join("")}
           </tbody></table></div>` : `<p class="empty">${esc(t("empty"))}</p>`}</section>
         <section class="card"><h2>${esc(t("flagsFor"))}<span class="count">${flags.length}</span></h2>${flagList(flags, { showDate: true })}</section>
       </div>
