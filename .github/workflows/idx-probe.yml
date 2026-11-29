@@ -1,0 +1,26 @@
+name: IDX access probe
+
+# Temporary feasibility test: can GitHub-hosted runners get past Cloudflare
+# on idx.co.id? Runs on pushes to the whale-tracker branch that touch the probe.
+on:
+  push:
+    branches: [whale-tracker]
+    paths:
+      - scripts/idx_probe.py
+      - .github/workflows/idx-probe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install curl_cffi
+      - run: python scripts/idx_probe.py
