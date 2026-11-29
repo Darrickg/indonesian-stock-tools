@@ -918,10 +918,25 @@ function rowsFromLines(lines, state) {
 
       const totalCurrRaw = cleanText(cells.shares_total_curr || "");
       const sharesTotalCurr = looksLikeNumericInt(totalCurrRaw) ? parseShareInt(totalCurrRaw) : null;
+      const totalPrevRaw = cleanText(cells.shares_total_prev || "");
+      const sharesTotalPrev = looksLikeNumericInt(totalPrevRaw) ? parseShareInt(totalPrevRaw) : null;
 
       if (looksLikeSummaryOnlyRow) {
         storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChange, sharesTotalCurr);
+        // An owner line printed between two account rows of its block.
+        state.ownerMarkers.push({
+          index: state.rowsBefore + out.length, between: true, ticker, owner: ownerRaw,
+          totalCurr: sharesTotalCurr, totalPrev: sharesTotalPrev,
+          hint: [pctOwned, pctChange, sharesChange, sharesTotalCurr],
+        });
         continue;
+      }
+      if (cleanText(cells.owner || "") && ownerRaw && (sharesTotalCurr !== null || sharesTotalPrev !== null)) {
+        // An owner line that is also one of the block's account rows.
+        state.ownerMarkers.push({
+          index: state.rowsBefore + out.length, between: false, ticker, owner: ownerRaw,
+          totalCurr: sharesTotalCurr, totalPrev: sharesTotalPrev,
+        });
       }
 
       const hasSignal = [sharesOwned, sharesPrev, sharesChange, pctOwned, pctPrev, pctChange].some(
@@ -1772,6 +1787,137 @@ function detectReportDates(texts) {
   };
 }
 
+// PDF owner names are printed once per block, vertically centred, so rows
+// above the owner line inherit the previous block's owner. Each owner line
+// also prints the block's combined total ("Saham Gabungan Per Investor").
+// Re-derive block membership from that: the block is the contiguous run of
+// the ticker's rows that contains (or straddles) its owner line and whose
+// shares add up exactly to the printed total (current, else previous).
+// Rows are only moved when such a run exists. Returns true if any row moved.
+function assignOwnersByTotals(rows, markers) {
+  let moved = false;
+  const byTicker = new Map();
+  rows.forEach((row, index) => {
+    if (!byTicker.has(row.ticker)) {
+      byTicker.set(row.ticker, []);
+    }
+    byTicker.get(row.ticker).push(index);
+  });
+  const markersByTicker = new Map();
+  for (const m of markers) {
+    if (!markersByTicker.has(m.ticker)) {
+      markersByTicker.set(m.ticker, []);
+    }
+    markersByTicker.get(m.ticker).push(m);
+  }
+
+  for (const [ticker, idx] of byTicker) {
+    const ms = markersByTicker.get(ticker) || [];
+    if (!ms.length) {
+      continue;
+    }
+    // Position of each global row index within this ticker's row list.
+    const local = new Map(idx.map((g, i) => [g, i]));
+    const firstLocalAtOrAfter = (g) => {
+      for (let i = 0; i < idx.length; i += 1) {
+        if (idx[i] >= g) {
+          return i;
+        }
+      }
+      return idx.length;
+    };
+    const curr = idx.map((g) => rows[g].shares_owned || 0);
+    const prev = idx.map((g) => {
+      const r = rows[g];
+      return r.shares_change !== null && r.shares_change !== undefined ? (r.shares_owned || 0) - r.shares_change : null;
+    });
+
+    let start = 0;
+    let lastOwner = null;
+    for (const m of ms) {
+      // Owner line position in local terms: a row (between=false) or the gap before a row.
+      const at = m.between ? firstLocalAtOrAfter(m.index) : local.get(m.index);
+      if (at === undefined || at < start) {
+        continue; // repeated owner line of a block already assigned (page break)
+      }
+      // Find the block: starts at the next unassigned row (or, for the first
+      // block, anywhere up to the owner line), reaches the owner line, and its
+      // current shares add up to the printed current total. When the previous
+      // total is printed too it must match as well; that also decides whether
+      // trailing rows that dropped to zero shares belong to this block.
+      const find = () => {
+        const tc = m.totalCurr;
+        const tp = m.totalPrev;
+        if ((tc === null || tc === undefined) && (tp === null || tp === undefined)) {
+          return -1;
+        }
+        const lastStart = lastOwner === null ? Math.min(at, idx.length - 1) : start;
+        for (let s0 = start; s0 <= lastStart; s0 += 1) {
+          let sumC = 0;
+          let sumP = 0;
+          let prevKnown = true;
+          let best = -1;
+          for (let e = s0; e < idx.length; e += 1) {
+            sumC += curr[e];
+            if (prev[e] === null) {
+              prevKnown = false;
+            } else {
+              sumP += prev[e];
+            }
+            const reaches = m.between ? e >= at - 1 : e >= at;
+            const currOk = tc === null || tc === undefined ? null : sumC === tc;
+            const prevOk = tp === null || tp === undefined || !prevKnown ? null : sumP === tp;
+            if (reaches && currOk !== false && prevOk !== false && (currOk || prevOk)) {
+              best = e;
+              if (prevOk === true || tp === null || tp === undefined) {
+                // both printed totals satisfied (or only one exists): keep
+                // extending only over zero-share rows that still satisfy them
+              }
+            }
+            if (tc !== null && tc !== undefined && sumC > tc) {
+              break;
+            }
+          }
+          if (best !== -1) {
+            return { s0, e: best };
+          }
+        }
+        return -1;
+      };
+      const hit = find();
+      if (hit === -1) {
+        continue;
+      }
+      for (let e = hit.s0; e <= hit.e; e += 1) {
+        const row = rows[idx[e]];
+        // Keep the row's own spelling only when it groups to the same owner key.
+        if (!row.owner_raw || normalizeOwnerKey(row.owner_raw)[1] !== normalizeOwnerKey(m.owner)[1]) {
+          row.owner_raw = m.owner;
+          moved = true;
+        }
+      }
+      start = hit.e + 1;
+      lastOwner = m.owner;
+    }
+  }
+  return moved;
+}
+
+function rebuildGroupHints(rows, markers) {
+  const state = { groupHints: new Map() };
+  for (const m of markers) {
+    if (m.hint) {
+      storeGroupHint(state, m.ticker, m.owner, ...m.hint);
+    } else {
+      storeGroupHint(state, m.ticker, m.owner, null, null, null, m.totalCurr);
+    }
+  }
+  for (const r of rows) {
+    storeGroupHint(state, r.ticker, r.owner_raw, r.pct_owned, r.pct_change, r.shares_change);
+  }
+  return state.groupHints;
+}
+
 function createParserState() {
   return {
     lastTicker: "",
@@ -1782,6 +1928,8 @@ function createParserState() {
     dateTexts: [],
     emitenByTicker: new Map(),
     lastPageSchema: null,
+    ownerMarkers: [],
+    rowsBefore: 0,
   };
 }
 
@@ -1805,12 +1953,18 @@ async function extractHoldingsFromPdf(pdf) {
     if (state.dateTexts.length < 8) {
       collectDateTexts(state, [lines.map((line) => line.text).join(" "), ...lines.map((line) => line.text)]);
     }
-    rows.push(...rowsFromLines(lines, state));
+    const pageRows = rowsFromLines(lines, state);
+    rows.push(...pageRows);
+    state.rowsBefore += pageRows.length;
     page.cleanup();
   }
 
   if (state.schemaCount === 0) {
     throw new Error("No supported 5% ownership table header was found.");
+  }
+
+  if (assignOwnersByTotals(rows, state.ownerMarkers)) {
+    state.groupHints = rebuildGroupHints(rows, state.ownerMarkers);
   }
 
   return {

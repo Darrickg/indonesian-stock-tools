@@ -40,4 +40,19 @@ test("PDF and XLSX of the same day agree on most ticker totals", { skip, timeout
   const rate = equal / tx.size;
   console.log(`# PDF/XLSX ticker totals equal: ${equal}/${tx.size} (${(rate * 100).toFixed(1)}%)`);
   assert.ok(rate >= 0.94, `only ${(rate * 100).toFixed(1)}% of tickers agree`);
+
+  // Holder level: same ticker + owner and the same share count.
+  const byHolder = (r) => new Map(parser.buildPositions(r.rows, r.groupHints).map((h) => [`${h.ticker}|${h.owner_key}`, h.shares]));
+  const hx = byHolder(x);
+  const hp = byHolder(p);
+  let same = 0;
+  for (const [key, shares] of hx) {
+    if (hp.get(key) === shares) {
+      same += 1;
+    }
+  }
+  const holderRate = same / hx.size;
+  console.log(`# PDF/XLSX holders equal: ${same}/${hx.size} (${(holderRate * 100).toFixed(1)}%)`);
+  // 92.2% before block assignment by printed totals (2026-11-29), 96.4% after.
+  assert.ok(holderRate >= 0.96, `only ${(holderRate * 100).toFixed(1)}% of holders agree`);
 });

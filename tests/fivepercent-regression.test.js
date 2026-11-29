@@ -29,10 +29,10 @@ const expected = {
   "fivepercenttestfixes.pdf": {
     schemaCount: 19,
     summary: {
-      groups: 54,
-      rows: 133,
+      groups: 53,
+      rows: 135,
       tickers: 47,
-      changed_rows: 75,
+      changed_rows: 74,
       total_rows: 3052,
     },
     verify(payload) {
@@ -49,8 +49,8 @@ const expected = {
   "fivepercenttestfixesagain.pdf": {
     schemaCount: 36,
     summary: {
-      groups: 47,
-      rows: 122,
+      groups: 45,
+      rows: 139,
       tickers: 42,
       changed_rows: 70,
       total_rows: 3039,
@@ -68,8 +68,8 @@ const expected = {
   "fivepercenttestfixesagainagain.pdf": {
     schemaCount: 21,
     summary: {
-      groups: 42,
-      rows: 108,
+      groups: 41,
+      rows: 100,
       tickers: 37,
       changed_rows: 61,
       total_rows: 3153,
