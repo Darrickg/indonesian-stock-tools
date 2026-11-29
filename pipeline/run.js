@@ -3,7 +3,7 @@
 
 // Pipeline entry point.
 //   node pipeline/run.js migrate
-//   node pipeline/run.js ingest [--from YYYY-MM-DD] [--max-days N]
+//   node pipeline/run.js ingest [--from YYYY-MM-DD] [--max-days N] [--summary-file FILE]
 //   node pipeline/run.js status
 //
 // Env: SUPABASE_DB_URL (or "pglite" for an in-memory database), plus the
@@ -50,6 +50,9 @@ async function main() {
         maxDays: arg("--max-days") ? Number(arg("--max-days")) : Infinity,
       });
       console.log(JSON.stringify(summary));
+      if (arg("--summary-file")) {
+        require("fs").writeFileSync(arg("--summary-file"), JSON.stringify(summary, null, 1));
+      }
       if (process.env.GITHUB_STEP_SUMMARY) {
         const fs = require("fs");
         const lines = [`### Ingest`, `- days ingested: ${summary.days}`, `- events: ${summary.events}`,

@@ -572,7 +572,7 @@ async function ingest({ db, storage, log = console.log, from = null, maxDays = I
     byDate.get(f.report_date).push(f);
   }
 
-  const summary = { days: 0, events: 0, flags: 0, rejected: 0, warnings: [] };
+  const summary = { days: 0, events: 0, flags: 0, rejected: 0, rejected_files: [], warnings: [] };
   for (const date of [...byDate.keys()].sort()) {
     if (summary.days >= maxDays) {
       break;
@@ -606,6 +606,7 @@ async function ingest({ db, storage, log = console.log, from = null, maxDays = I
         log(`${date} ${file.asset_name}: ${result.events} events, ${result.flags} flags${result.checks.warnings.length ? ` [${result.checks.warnings.join("; ")}]` : ""}`);
       } else {
         summary.rejected += 1;
+        summary.rejected_files.push({ date, file: file.asset_name, errors: result.errors });
         await db.query(
           "update source_files set status = 'rejected', error = $2, parser_version = $3 where id = $1",
           [file.id, result.errors.join("; ").slice(0, 500), version],
