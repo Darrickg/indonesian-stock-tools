@@ -1535,6 +1535,115 @@ function buildPayload(rows, groupHints = new Map()) {
   return { summary, groups: result };
 }
 
+// Every holder group in a file (not only the changed ones that buildPayload
+// keeps), with account rows and owner-level totals. Used by the history
+// pipeline. Totals follow the same rules as buildPayload.
+function buildPositions(rows, groupHints = new Map()) {
+  const grouped = new Map();
+  for (const row of rows) {
+    const [display, ownerKey] = normalizeOwnerKey(row.owner_raw);
+    const key = `${row.ticker}\u0000${ownerKey}`;
+    if (!grouped.has(key)) {
+      grouped.set(key, { ticker: row.ticker, ownerKey, owner: "", ownerNames: new Set(), country: "", rows: [] });
+    }
+    const group = grouped.get(key);
+    group.owner = preferOwnerDisplay(group.owner, display);
+    group.ownerNames.add(display);
+    const country = row.country_raw ? firstLine(row.country_raw) : "";
+    if (country && !group.country) {
+      group.country = country;
+    }
+    group.rows.push(row);
+  }
+
+  const positions = [];
+  for (const group of grouped.values()) {
+    const hint = groupHints.get(`${group.ticker}\u0000${group.ownerKey}`) || null;
+    const entries = group.rows;
+    const changes = entries.map((e) => e.shares_change).filter((v) => v !== null && v !== undefined);
+    const single = entries.length === 1;
+    positions.push({
+      ticker: group.ticker,
+      owner_key: group.ownerKey,
+      owner: group.owner,
+      owner_names: [...group.ownerNames],
+      country: group.country,
+      accounts: entries.map((e) => ({
+        sekuritas: firstLine(e.sekuritas_raw) || cleanText(e.sekuritas_raw) || "-",
+        shares: e.shares_owned,
+        change: e.shares_change,
+      })),
+      shares: entries.reduce((sum, e) => sum + e.shares_owned, 0),
+      change: changes.length ? changes.reduce((a, b) => a + b, 0) : null,
+      pct: single
+        ? entries[0].pct_owned ?? (hint ? hint.pct_owned ?? null : null)
+        : pickGroupPct([...entries.map((e) => e.pct_owned), hint ? hint.pct_owned : null]),
+      pct_change: single
+        ? entries[0].pct_change ?? (hint ? hint.pct_change ?? null : null)
+        : pickGroupPct([...entries.map((e) => e.pct_change), hint ? hint.pct_change : null]),
+    });
+  }
+
+  positions.sort((a, b) => (a.ticker === b.ticker ? a.owner_key.localeCompare(b.owner_key) : a.ticker.localeCompare(b.ticker)));
+  return positions;
+}
+
+const MONTHS = {
+  JAN: 1, JANUARI: 1, JANUARY: 1,
+  FEB: 2, FEBRUARI: 2, FEBRUARY: 2, PEB: 2,
+  MAR: 3, MARET: 3, MARCH: 3,
+  APR: 4, APRIL: 4,
+  MEI: 5, MAY: 5,
+  JUN: 6, JUNI: 6, JUNE: 6,
+  JUL: 7, JULI: 7, JULY: 7,
+  AGU: 8, AGT: 8, AUG: 8, AGUSTUS: 8, AUGUST: 8, AGS: 8,
+  SEP: 9, SEPT: 9, SEPTEMBER: 9,
+  OKT: 10, OCT: 10, OKTOBER: 10, OCTOBER: 10,
+  NOV: 11, NOP: 11, NOVEMBER: 11, NOPEMBER: 11,
+  DES: 12, DEC: 12, DESEMBER: 12, DECEMBER: 12,
+};
+
+// "11 Feb 2026", "11 - FEB - 2026", "22-JUN-2026", "1 Desember 2026" -> "2026-02-11"
+function parseIdxDate(text) {
+  const m = /(\d{1,2})\s*[-\s]\s*([A-Za-z]{3,9})\.?\s*[-\s]\s*(\d{4})/.exec(String(text || ""));
+  if (!m) {
+    return null;
+  }
+  const month = MONTHS[m[2].toUpperCase()];
+  const day = Number(m[1]);
+  if (!month || day < 1 || day > 31) {
+    return null;
+  }
+  return `${m[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+// Report date ("per tanggal ...") and the two "Kepemilikan Per ..." column dates
+// found in title/header text of a 5% document.
+function detectReportDates(texts) {
+  let reportDate = null;
+  const periodDates = [];
+  for (const raw of texts) {
+    const text = cleanText(raw);
+    const upper = text.toUpperCase();
+    if (!reportDate && upper.includes("DIATAS 5%") && upper.includes("PER TANGGAL")) {
+      reportDate = parseIdxDate(text.slice(upper.indexOf("PER TANGGAL") + 11));
+    }
+    let idx = upper.indexOf("KEPEMILIKAN PER");
+    while (idx >= 0) {
+      const date = parseIdxDate(text.slice(idx + 15, idx + 40));
+      if (date && !periodDates.includes(date)) {
+        periodDates.push(date);
+      }
+      idx = upper.indexOf("KEPEMILIKAN PER", idx + 15);
+    }
+  }
+  periodDates.sort();
+  return {
+    reportDate: reportDate || (periodDates.length ? periodDates[periodDates.length - 1] : null),
+    prevDate: periodDates.length >= 2 ? periodDates[periodDates.length - 2] : null,
+  };
+}
+
 function createParserState() {
   return {
     lastTicker: "",
@@ -1542,7 +1651,17 @@ function createParserState() {
     lastCountryByOwner: new Map(),
     groupHints: new Map(),
     schemaCount: 0,
+    dateTexts: [],
   };
+}
+
+function collectDateTexts(state, texts) {
+  for (const text of texts) {
+    const upper = String(text || "").toUpperCase();
+    if (upper.includes("PER TANGGAL") || upper.includes("KEPEMILIKAN PER")) {
+      state.dateTexts.push(String(text));
+    }
+  }
 }
 
 async function extractHoldingsFromPdf(pdf) {
@@ -1553,6 +1672,9 @@ async function extractHoldingsFromPdf(pdf) {
     const page = await pdf.getPage(pageNum);
     const textContent = await page.getTextContent({ disableCombineTextItems: false });
     const lines = buildLinesFromTextContent(textContent);
+    if (state.dateTexts.length < 8) {
+      collectDateTexts(state, [lines.map((line) => line.text).join(" "), ...lines.map((line) => line.text)]);
+    }
     rows.push(...rowsFromLines(lines, state));
     page.cleanup();
   }
@@ -1565,6 +1687,7 @@ async function extractHoldingsFromPdf(pdf) {
     rows,
     groupHints: state.groupHints,
     schemaCount: state.schemaCount,
+    ...detectReportDates(state.dateTexts),
   };
 }
 
@@ -1576,16 +1699,27 @@ function extractHoldingsFromSheetRows(sheetRows) {
     throw new Error("No supported 5% ownership table header was found.");
   }
 
+  for (const row of sheetRows.slice(0, 10)) {
+    if (row && row.cells) {
+      collectDateTexts(state, Object.values(row.cells));
+    }
+  }
+
   return {
     rows,
     groupHints: state.groupHints,
     schemaCount: state.schemaCount,
+    ...detectReportDates(state.dateTexts),
   };
 }
 
 return Object.freeze({
   buildLinesFromTextContent,
   buildPayload,
+  buildPositions,
+  detectReportDates,
+  normalizeOwnerKey,
+  parseIdxDate,
   createParserState,
   discoverHeaderSchemas,
   extractHoldingsFromPdf,
