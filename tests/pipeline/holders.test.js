@@ -108,3 +108,35 @@ test("stripLeakedText removes PDF-leaked phrases but keeps the real holders", ()
   assert.strictEqual(H.stripLeakedText("ADARO STRATEGIC INVESTMENTS"), "ADARO STRATEGIC INVESTMENTS");
   assert.strictEqual(H.stripLeakedText("BEYOND MEDIA ADARO STRATEGIC INVESTMENTS"), "BEYOND MEDIA ADARO STRATEGIC INVESTMENTS");
 });
+
+test("a twin listing (same shares and account, both together over 100%) joins the known holder", () => {
+  const state = stateWith({ holderName: "BANK PAN INDONESIA TBK", account: "PT FAC SEKURITAS INDONESIA" });
+  const known = { ...position("BANK PAN INDONESIA TBK, PT", "PT FAC SEKURITAS INDONESIA"), pct: 51.48 };
+  const twin = { ...position("Panin Bank Tbk, PT", "PT FAC SEKURITAS INDONESIA"), pct: 51.48 };
+  const r = resolveHolders(state, [known, twin], "2026-01-05");
+  assert.deepStrictEqual(r.resolved.map((p) => p.holder_id), [1, 1]);
+  assert.strictEqual(r.links[0].twin, true);
+  assert.strictEqual(r.pendingNew.length, 0);
+
+  // Below 100% the same pattern can be two real holders: leave them apart.
+  const two = resolveHolders(stateWith({ holderName: "BANK PAN INDONESIA TBK", account: "PT FAC SEKURITAS INDONESIA" }),
+    [{ ...known, pct: 20 }, { ...twin, pct: 20 }], "2026-01-05");
+  assert.strictEqual(two.pendingNew.length, 1);
+});
+
+test("a stray leaked-phrase row goes to the ticker's missing holder, never to the phrase's holder", () => {
+  const state = stateWith({ holderName: "PT MNC ASIA HOLDING", account: "X" });
+  state.holders.set("ADARO STRATEGIC INVESTMENTS", { id: 2, name: "ADARO STRATEGIC INVESTMENTS" });
+  const stray = position("ADARO STRATEGIC INVESTMENTS", "X");
+  const r = resolveHolders(state, [stray], "2026-01-02");
+  assert.strictEqual(r.resolved[0].holder_id, 1);
+  assert.deepStrictEqual(r.resolved[0].owner_names, []);
+  assert.strictEqual(r.links.length, 0);
+
+  const home = resolveHolders(state, [{ ...stray, ticker: "ADRO" }], "2026-01-02");
+  assert.strictEqual(home.resolved[0].holder_id, 2);
+
+  const lost = resolveHolders(state, [{ ...stray, change: 5 }], "2026-01-02");
+  assert.strictEqual(lost.resolved.length, 0);
+  assert.strictEqual(lost.strayRows[0].holder, null);
+});

@@ -73,7 +73,14 @@ function namesOverlap(a, b) {
 // hundreds of names: "HORMEL FOODS INTERNATIONAL CORPORATION PT BEYOND MEDIA",
 // "ADARO STRATEGIC INVESTMENTS TATANG SUTIRMAN"). Both are also real holders,
 // so the phrase is only removed when something readable remains.
-const LEAKED_PHRASES = ["BEYOND MEDIA", "ADARO STRATEGIC INVESTMENTS"];
+// Each phrase is a real holder, but only of its home tickers (checked against
+// the XLSX files). Elsewhere a row named just the phrase is a PDF artifact:
+// the phrase replaced the real owner's name (see strayLeakedRow).
+const LEAKED_HOME = { "BEYOND MEDIA": ["ABBA", "MARI"], "ADARO STRATEGIC INVESTMENTS": ["ADRO", "AADI"] };
+const LEAKED_PHRASES = Object.keys(LEAKED_HOME);
+function strayLeakedRow(key, ticker) {
+  return Object.prototype.hasOwnProperty.call(LEAKED_HOME, key) && !LEAKED_HOME[key].includes(ticker);
+}
 function stripLeakedText(key) {
   let k = ` ${key} `;
   for (const phrase of LEAKED_PHRASES) {
@@ -103,4 +110,4 @@ function bestName(spellings) {
   return readable[0].name;
 }
 
-module.exports = { accountKey, bestName, classifyHolder, isReadableName, namesOverlap, stripLeakedText };
+module.exports = { accountKey, bestName, classifyHolder, isReadableName, namesOverlap, strayLeakedRow, stripLeakedText };

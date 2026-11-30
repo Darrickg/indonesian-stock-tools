@@ -16,7 +16,7 @@ const parser = require("../../fivepercent-parser.js");
 const { extractBuffer } = require("../../fivepercent.js");
 const { insertMany } = require("./db");
 const { migrate } = require("./migrate");
-const { accountKey, bestName, classifyHolder, isReadableName, namesOverlap, stripLeakedText } = require("./holders");
+const { accountKey, bestName, classifyHolder, isReadableName, namesOverlap, strayLeakedRow, stripLeakedText } = require("./holders");
 const A = require("./analysis");
 
 const MIN_POSITIONS = 1000;
@@ -208,7 +208,7 @@ function mergeByHolder(resolved) {
       continue;
     }
     // The same holding listed twice under two spellings: keep one copy.
-    const sig = (x) => x.accounts.map((a) => `${a.sekuritas}:${a.shares}`).sort().join("|");
+    const sig = (x) => x.accounts.map((a) => `${accountKey(a.sekuritas || "")}:${a.shares}`).sort().join("|");
     if (p.shares === m.shares && sig(p) === sig(m)) {
       m.owner_names.push(...p.owner_names.filter((n) => !m.owner_names.includes(n)));
       continue;
@@ -232,9 +232,14 @@ function resolveHolders(state, rawPositions, date) {
   const positions = rawPositions.map((p) => ({ ...p, owner_key: stripLeakedText(p.owner_key) }));
   const resolved = [];
   const unknown = [];
+  const stray = [];
   const present = new Set();
   const { same, separate } = state.overrides || { same: new Map(), separate: new Set() };
   for (const p of positions) {
+    if (strayLeakedRow(p.owner_key, p.ticker)) {
+      stray.push(p);
+      continue;
+    }
     const forced = same.has(p.owner_key) ? (state.holders.get(same.get(p.owner_key)) || {}).id : undefined;
     const id = forced ?? state.aliases.get(p.owner_key) ?? (state.holders.get(p.owner_key) || {}).id;
     if (id !== undefined) {
@@ -264,7 +269,8 @@ function resolveHolders(state, rawPositions, date) {
     }
     openAccounts.get(k).add(accountKey(account));
   }
-  const allowed = (p, holderId) => !separate.has(`${p.owner_key}|${state.keys.get(holderId)}`);
+  const allowed = (p, holderId) => !separate.has(`${p.owner_key}|${state.keys.get(holderId)}`)
+    && !separate.has(`${p.owner_key}|${parser.normalizeOwnerKey(state.names.get(holderId) || "")[1]}`);
   // Equal share counts alone can be a coincidence (round numbers like
   // 3,000,000,000). A new readable name must keep a word of the old name or
   // the custodian account (Adaro Energy -> Alamtri Resources, same account).
@@ -279,12 +285,58 @@ function resolveHolders(state, rawPositions, date) {
     return Boolean(theirs) && p.accounts.some((a) => a.sekuritas && theirs.has(accountKey(a.sekuritas)));
   };
 
+  const beforeOf = (p) => (p.change !== null && p.change !== undefined ? p.shares - p.change : null);
+  // A row named only by a leaked phrase outside the phrase's home tickers is
+  // the holder of this ticker who is missing today with the same "before"
+  // shares. No alias is stored (the phrase stays its real holder's name).
+  // Without a match the row is dropped; the real holder's grace period keeps
+  // yesterday's figures.
+  const strayRows = [];
+  for (const p of stray) {
+    const before = beforeOf(p);
+    const cands = before > 0
+      ? [...new Set((openByTicker.get(p.ticker) || []).filter((c) => c.open.shares === before && !present.has(`${c.holderId}|${p.ticker}`)).map((c) => c.holderId))]
+      : [];
+    const holderId = cands.length === 1 ? cands[0] : null;
+    strayRows.push({ ticker: p.ticker, name: p.owner, shares: p.shares, holder: holderId === null ? null : state.names.get(holderId) });
+    if (holderId !== null) {
+      present.add(`${holderId}|${p.ticker}`);
+      resolved.push({ ...p, owner_names: [], holder_id: holderId });
+    }
+  }
+
+  // Twin listings: IDX sometimes prints one holding twice under two spellings
+  // with the same shares and custodian accounts ("BANK PAN INDONESIA TBK" and
+  // "Panin Bank Tbk, PT" on CFIN for most of 2026). When counting both would
+  // push the ticker past 100%, the unknown spelling is the other row's holder.
+  const tickerSum = new Map();
+  for (const p of positions) {
+    if (p.shares > 0) {
+      tickerSum.set(p.ticker, (tickerSum.get(p.ticker) || 0) + (Number(p.pct) || 0));
+    }
+  }
+  const accSig = (x) => (x.accounts || []).map((a) => `${accountKey(a.sekuritas || "")}:${a.shares}`).sort().join("|");
+  const isTwin = (a, b) => a.ticker === b.ticker && a.shares > 0 && a.shares === b.shares && accSig(a) !== "" && accSig(a) === accSig(b)
+    && (tickerSum.get(a.ticker) || 0) > 100.5 && (namesOverlap(a.owner_key, b.owner_key) || !isReadableName(b.owner_key));
+
   const links = [];
   const rejectedLinks = [];
   const creates = new Map(); // owner_key -> position (first seen)
   const pendingNew = [];
   for (const p of unknown) {
-    const before = p.change !== null && p.change !== undefined ? p.shares - p.change : null;
+    const twin = resolved.find((r) => isTwin(r, p) && allowed(p, r.holder_id));
+    if (twin) {
+      state.aliases.set(p.owner_key, twin.holder_id);
+      links.push({ alias_key: p.owner_key, holder_id: twin.holder_id, ticker: p.ticker, name: p.owner, shares: null, twin: true });
+      resolved.push({ ...p, holder_id: twin.holder_id });
+      continue;
+    }
+    const newTwin = pendingNew.find((r) => isTwin(r, p));
+    if (newTwin) {
+      pendingNew.push({ ...p, owner_key: newTwin.owner_key });
+      continue;
+    }
+    const before = beforeOf(p);
     if (before && before > 0) {
       const cands = (openByTicker.get(p.ticker) || []).filter(
         (c) => c.open.shares === before && !present.has(`${c.holderId}|${p.ticker}`) && allowed(p, c.holderId),
@@ -325,7 +377,7 @@ function resolveHolders(state, rawPositions, date) {
     }
     pendingNew.push(p);
   }
-  return { resolved, links, rejectedLinks, creates, pendingNew, date };
+  return { resolved, links, rejectedLinks, creates, pendingNew, strayRows, date };
 }
 
 function checkFile(parsed, positions, state, minPositions) {
@@ -392,13 +444,16 @@ async function applyDay(db, state, file, parsed, opts) {
     return { ok: false, errors };
   }
 
-  const { resolved, links, rejectedLinks, creates, pendingNew } = resolveHolders(state, positions, date);
+  const { resolved, links, rejectedLinks, creates, pendingNew, strayRows } = resolveHolders(state, positions, date);
   const withTotal = positions.filter((p) => p.reported_total !== null && p.reported_total !== undefined && p.shares > 0);
   const balanced = withTotal.filter((p) => p.shares === p.reported_total).length;
   const balance = { with_total: withTotal.length, balanced, rate: withTotal.length ? Math.round((balanced / withTotal.length) * 10000) / 10000 : null };
   const checks = { balance, positions: positions.length, rows: parsed.rows.length, tickers: new Set(positions.map((p) => p.ticker)).size,
     prev_date: parsed.prevDate, prev_day_ingested: prevDay, new_holders: creates.size, linked_names: links.length,
     unlinked_names: rejectedLinks.slice(0, 20), warnings: [] };
+  if (strayRows.length) {
+    checks.stray_leaked_rows = strayRows.slice(0, 20);
+  }
   if (balance.rate !== null && balance.rate < 0.85) {
     checks.warnings.push(`only ${(balance.rate * 100).toFixed(1)}% of holders add up to their printed combined totals`);
   }
@@ -475,7 +530,7 @@ async function applyDay(db, state, file, parsed, opts) {
 
     if (links.length) {
       await insertMany(q, "holder_aliases", ["alias_key", "holder_id", "reason", "linked_on", "detail"],
-        links.map((l) => [l.alias_key, l.holder_id, "continuity", date, JSON.stringify({ ticker: l.ticker, name: l.name, shares: l.shares })]),
+        links.map((l) => [l.alias_key, l.holder_id, "continuity", date, JSON.stringify({ ticker: l.ticker, name: l.name, shares: l.shares, ...(l.twin ? { twin: true } : {}) })]),
         "on conflict (alias_key) do nothing");
     }
 
