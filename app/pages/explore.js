@@ -153,7 +153,7 @@ export async function render(el, args, params, ctx) {
   if (!ctx.isCurrent()) return;
   const intoBank = params.get("bank") === "1";
   const rows = byKind(moves).filter((r) => !intoBank || r.to.some((a) => a[2] === "bank" || a[2] === "pledge"));
-  const accts = (list) => list.map(([name, shares, type]) => `<span class="cust cust-${esc(type)}">${esc(t("custodianTypes")[type] || type)}</span> ${esc(name)} <span class="num muted">${fmtInt(shares)}</span>`).join("<br>");
+  const accts = (list) => (!list.length ? `<span class="muted small">${esc(t("custodyInternal"))}</span>` : "") + list.map(([name, shares, type]) => `<span class="cust cust-${esc(type)}">${esc(t("custodianTypes")[type] || type)}</span> ${esc(name)} <span class="num muted">${fmtInt(shares)}</span>`).join("<br>");
   out.innerHTML = `<label class="check"><input type="checkbox" id="into-bank" ${intoBank ? "checked" : ""}> ${esc(t("intoBank"))}</label><div id="custody-table"></div>`;
   out.querySelector("#into-bank").addEventListener("change", (ev) => go(preset, { bank: ev.target.checked ? "1" : null }));
   dataTable(out.querySelector("#custody-table"), {

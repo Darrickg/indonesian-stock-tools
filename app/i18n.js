@@ -85,7 +85,7 @@ const STRINGS = {
     h_scores: "0–100 per stock: percentile of net percentage points bought by whales, plus how many whales bought versus sold.",
     colBuyers: "Buyers", colSellers: "Sellers", colNet: "Net Δ pts", colWhalePct: "Whales hold", colThen: "Then", colScore: "Score",
     colStreak: "Streak", colMoved: "Shares moved", colFrom: "From", colTo: "To", colBuySell: "Buy / sell days", colLastMove: "Last move",
-    intoBank: "Into a bank", minPts: "Min Δ pts", rising: "Rising only", whalesN: (n) => `${n} whales`,
+    intoBank: "Into a bank", custodyInternal: "between accounts at the same custodian", minPts: "Min Δ pts", rising: "Rising only", whalesN: (n) => `${n} whales`,
     // watchlist
     watchTitle: "Watchlist", watchHelp: "Star stocks and whales to follow them here. Saved in this browser only.",
     watchEmpty: "Your watchlist is empty. Use ☆ on any stock or whale page.", watchActivity: "Activity, last 30 reports",
@@ -173,7 +173,7 @@ const STRINGS = {
     h_scores: "0–100 per saham: persentil poin persen bersih yang dibeli paus, ditambah jumlah paus yang membeli dibanding menjual.",
     colBuyers: "Pembeli", colSellers: "Penjual", colNet: "Δ poin bersih", colWhalePct: "Porsi paus", colThen: "Sebelumnya", colScore: "Skor",
     colStreak: "Beruntun", colMoved: "Saham dipindah", colFrom: "Dari", colTo: "Ke", colBuySell: "Hari beli / jual", colLastMove: "Gerakan terakhir",
-    intoBank: "Ke bank", minPts: "Min Δ poin", rising: "Hanya yang naik", whalesN: (n) => `${n} paus`,
+    intoBank: "Ke bank", custodyInternal: "antar rekening di kustodian yang sama", minPts: "Min Δ poin", rising: "Hanya yang naik", whalesN: (n) => `${n} paus`,
     watchTitle: "Pantauan", watchHelp: "Beri bintang pada saham dan paus untuk memantaunya di sini. Disimpan di browser ini saja.",
     watchEmpty: "Pantauan Anda kosong. Gunakan ☆ di halaman saham atau paus mana pun.", watchActivity: "Aktivitas, 30 laporan terakhir",
     star: "Tambah ke pantauan", unstar: "Hapus dari pantauan",

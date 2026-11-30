@@ -74,7 +74,7 @@ export function buildStories(events, flags, comp) {
 
 function moveRow(e, { showTicker = false } = {}) {
   return `<li><span class="mv-who">${showTicker ? stockLink(e.ticker) : `${whaleLink(e.holder_id, e.holder_name)} ${e.holder_kind === "nominee" ? kindTag("nominee") : ""}`}</span>
-    ${evTag(e.kind)}<span class="num ${signClass(e.pts ?? e.delta)}">${e.pts !== null ? esc(fmtPts(e.pts)) : esc(fmtSigned(e.delta))}</span>
+    ${evTag(e.kind)}<span class="num ${signClass(e.pts ?? e.delta)}">${e.pts !== null && Math.abs(e.pts) >= 0.005 ? esc(fmtPts(e.pts)) : `${esc(fmtSigned(e.delta))} ${esc(t("sharesUnit"))}`}</span>
     <span class="num muted">${e.kind === "exit" ? esc(t("leftList")) : `→ ${esc(fmtPct(e.pct_after))}`}</span></li>`;
 }
 
