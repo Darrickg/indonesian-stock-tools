@@ -1,4 +1,4 @@
-/* IDX Whale Tracker v2 */
+/* Intipaus (IDX 5% whale tracker) */
 :root {
   color-scheme: light;
   --bg: #f3f6f2;
@@ -343,3 +343,16 @@ details.custody li { padding: 2px 0; }
 .legal p { margin: 0.2rem 0; }
 .legal-title { font-weight: 600; }
 .foot { color: var(--muted); font-size: 0.8rem; margin-top: 1rem; }
+
+/* Reader: drop a 5% file and read it in the browser */
+.dropzone { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; padding: 2rem 1rem; border: 2px dashed var(--line); border-radius: 12px; background: var(--card); text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.dropzone:hover, .dropzone:focus-visible, .dropzone.over { border-color: var(--accent); background: var(--accent-soft); outline: none; }
+.dropzone.busy { opacity: 0.6; pointer-events: none; }
+.dz-icon { font-size: 1.6rem; color: var(--accent); }
+.reader-status { min-height: 1.3em; margin: 0.6rem 0; color: var(--muted); font-size: 0.88rem; }
+.reader-status.neg { color: var(--neg); }
+.reader-date { margin: 0.2rem 0 0.8rem; }
+.filter-input { width: 100%; max-width: 320px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: 0.85rem; margin-bottom: 0.6rem; }
+details.accounts summary { cursor: pointer; color: var(--accent); white-space: nowrap; }
+details.accounts ul { list-style: none; margin: 0.3rem 0 0; padding: 0; font-size: 0.8rem; }
+details.accounts li { display: flex; justify-content: space-between; gap: 0.8rem; padding: 2px 0; border-top: 1px solid var(--line); }

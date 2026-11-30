@@ -30,6 +30,8 @@ jobs:
           mkdir _site
           cp index.html app.css _site/
           cp -r app tracker _site/
+          # The Reader tab parses files in the browser with the pipeline's parser.
+          cp fivepercent-parser.js fivepercent-xlsx.js _site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

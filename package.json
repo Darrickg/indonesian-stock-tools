@@ -1,7 +1,7 @@
 {
   "name": "indonesian-stock-tools",
   "version": "1.0.0",
-  "description": "IDX Whale Tracker: daily IDX/KSEI 5% ownership pipeline (fetch, archive, Supabase history, flags) and the static site that reads it.",
+  "description": "Intipaus (IDX 5% whale tracker): daily IDX/KSEI 5% ownership pipeline (fetch, archive, Supabase history, flags) and the static site that reads it.",
   "main": "pipeline/run.js",
   "scripts": {
     "check": "node --check fivepercent-parser.js && node --check fivepercent-xlsx.js && node --check fivepercent.js && node --check pipeline/run.js && node --check pipeline/archive.js && node --check pipeline/report-issue.js && node --check app/flag-text.js && node scripts/check-modules.js",

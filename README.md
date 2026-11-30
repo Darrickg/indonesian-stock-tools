@@ -1,14 +1,15 @@
-# IDX Whale Tracker
+# Intipaus
 
-Who owns Indonesia's listed companies, and who is buying or selling, every trading day. Built from the daily KSEI/IDX "shareholders above 5%" reports, collected since December 2023 and published on GitHub Pages.
+*Intip paus*: peek at the whales. Who owns Indonesia's listed companies, and who is buying or selling, every trading day. Built from the daily KSEI/IDX "shareholders above 5%" reports, collected since December 2023 and published on GitHub Pages.
 
 - **Today**: the latest report told as stories (one per stock or per whale), a treemap of where whales moved, housekeeping changes kept apart, and every change in a filterable table with CSV export.
 - **Map**: an ownership network of whales and stocks. Stocks linked by shared whales form groups (conglomerates); replay the map on any report day.
 - **Explore**: accumulating / distributing whales, clusters, streaks, new whales, exits, free-float squeeze (whales holding 80%+), custody moves (possible pledges) and an accumulation score.
 - **Stock and whale pages**: concentration against the 15% free-float rule and the 92.5% HSC line, ownership over time, custodian accounts, holdings timeline, activity calendar, co-holders, every name a holder was reported under.
 - **Watchlist**: star stocks and whales (kept in your browser).
+- **Reader**: drop IDX's daily 5% XLSX or PDF to see its changes before the automatic run has loaded it. The file is parsed in the browser with the pipeline's parser and never uploaded.
 
-## How the whale tracker works
+## How it works
 
 ```text
 IDX website ──(home runner)──> fetcher/idx_fetch.py ──> raw-file archive (private GitHub releases)
@@ -47,6 +48,6 @@ SUPABASE_DB_URL=pglite node pipeline/run.js ingest   # in-memory database, for e
 
 Holder matching can be corrected by hand in `pipeline/holder-overrides.json` (`same` / `separate` name pairs), followed by a rebuild.
 
-The old drag-and-drop 5% file reader was retired in favour of the automatic daily pipeline; `/tracker/` links redirect to the main page.
+The drag-and-drop reader now lives in the **Reader** tab (`#/reader`) of the main site; `/tracker/` links redirect to the main page.
 
 Disclaimer: data comes from public KSEI/IDX reports, holder names are matched automatically, and errors are possible. Not investment advice.
