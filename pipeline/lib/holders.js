@@ -1,0 +1,22 @@
+"use strict";
+
+// Rough holder type from the name. Display only; never used for matching.
+const GOVERNMENT = /\b(NEGARA REPUBLIK INDONESIA|REPUBLIK INDONESIA|PEMERINTAH|KEMENTERIAN|KEJAKSAAN|DANANTARA|DAYA ANAGATA NUSANTARA|PEMDA|PEMKAB|PEMKOT|PROVINSI)\b/;
+const FUND = /\b(FUNDS?|REKSA ?DANA|ASURANSI|INSURANCE|ASSURANCE|PENSIUN|PENSION|ASABRI|TASPEN|BPJS|JAMSOSTEK|ASSET MANAGEMENT|INVESTMENT MANAGEMENT|INVESTMENT MGMT|CAPITAL MANAGEMENT|TRUSTEE?|ETF|SOVEREIGN|ENDOWMENT|GIC|TEMASEK)\b/;
+const COMPANY = /\b(PT|TBK|LTD|LIMITED|INC|CORP|CORPORATION|PTE|LLC|LLP|PLC|BV|B V|GMBH|AG|SA|NV|N V|HOLDINGS?|GROUP|BANK|SECURITIES|SEKURITAS|CO|COMPANY|SDN|BHD|KOPERASI|YAYASAN|PERSERO|PERUSAHAAN|INVESTAMA|INTERNATIONAL|INTL|INDUSTRIES|CAPITAL|VENTURES?|PARTNERS|ENTERPRISES?|CV)\b/;
+
+function classifyHolder(name) {
+  const n = String(name || "").toUpperCase().replace(/[.,()]/g, " ");
+  if (GOVERNMENT.test(n)) {
+    return "government";
+  }
+  if (FUND.test(n)) {
+    return "fund";
+  }
+  if (COMPANY.test(n)) {
+    return "company";
+  }
+  return n.trim() ? "person" : "unknown";
+}
+
+module.exports = { classifyHolder };

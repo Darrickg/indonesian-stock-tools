@@ -29,11 +29,11 @@ const expected = {
   "fivepercenttestfixes.pdf": {
     schemaCount: 19,
     summary: {
-      groups: 54,
-      rows: 133,
+      groups: 53,
+      rows: 135,
       tickers: 47,
-      changed_rows: 75,
-      total_rows: 3043,
+      changed_rows: 74,
+      total_rows: 3052,
     },
     verify(payload) {
       const asli = findGroup(payload, "ASLI", "PT WAHANA KONSTRUKSI MANDIRI");
@@ -41,16 +41,18 @@ const expected = {
       assert.strictEqual(asli.entries[1].shares_change, -3920000000);
       assert.strictEqual(asli.total.shares_change, 0);
 
+      // The PDF cell reads "2" (clipped "2,000"); the printed combined total
+      // 588,769,000 proves 2,000.
       const bapi = findGroup(payload, "BAPI", "HIMAWAN SUTANTO");
-      assert.strictEqual(bapi.entries[0].shares_owned, 2);
-      assert.strictEqual(bapi.total.shares_owned, 588767002);
+      assert.strictEqual(bapi.entries[0].shares_owned, 2000);
+      assert.strictEqual(bapi.total.shares_owned, 588769000);
     },
   },
   "fivepercenttestfixesagain.pdf": {
     schemaCount: 36,
     summary: {
-      groups: 47,
-      rows: 122,
+      groups: 45,
+      rows: 139,
       tickers: 42,
       changed_rows: 70,
       total_rows: 3039,
@@ -68,8 +70,8 @@ const expected = {
   "fivepercenttestfixesagainagain.pdf": {
     schemaCount: 21,
     summary: {
-      groups: 42,
-      rows: 108,
+      groups: 41,
+      rows: 100,
       tickers: 37,
       changed_rows: 61,
       total_rows: 3153,
@@ -95,7 +97,7 @@ const expected = {
     schemaCount: 1,
     summary: {
       groups: 44,
-      rows: 106,
+      rows: 104,
       tickers: 34,
       changed_rows: 91,
       total_rows: 3057,
@@ -110,13 +112,20 @@ const expected = {
 
       const enrg = findGroup(payload, "ENRG", "PT MAYBANK SEKURITAS INDONESIA - REGISTRAR");
       assert.strictEqual(enrg.total.shares_change, -42900);
+
+      // KSEI listed MNC Sekuritas twice (blocks 966/967, identical accounts);
+      // the combined total in the file is 8,833,484,300, not double that.
+      const kpig = findGroup(payload, "KPIG", "PT. MNC SEKURITAS");
+      assert.strictEqual(kpig.entries.length, 2);
+      assert.strictEqual(kpig.total.shares_owned, 8833484300);
+      assert.strictEqual(kpig.total.shares_change, 2400616200);
     },
   },
   "peng-06-18-00013-lima-persen.xlsx": {
     schemaCount: 1,
     summary: {
       groups: 63,
-      rows: 157,
+      rows: 155,
       tickers: 54,
       changed_rows: 124,
       total_rows: 3059,
@@ -173,7 +182,7 @@ const expected = {
     schemaCount: 1,
     summary: {
       groups: 59,
-      rows: 186,
+      rows: 184,
       tickers: 48,
       changed_rows: 111,
       total_rows: 3166,
@@ -342,6 +351,12 @@ async function main() {
   for (const name of files) {
     const result = await extractPayload(path.join(documentsDir, name));
     validatePayload(name, result.payload);
+    assert(/^\d{4}-\d{2}-\d{2}$/.test(result.reportDate || ""), `${name}: report date not detected`);
+    assert(result.prevDate && result.prevDate < result.reportDate, `${name}: previous date not detected`);
+    const datedName = /peng-(\d{4}-\d{2}-\d{2})-/.exec(name);
+    if (datedName) {
+      assert.strictEqual(result.reportDate, datedName[1], `${name}: report date`);
+    }
 
     const fixture = expected[name];
     if (fixture) {

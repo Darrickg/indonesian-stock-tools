@@ -5,3 +5,5 @@ long-term-memory/
 .codex
 CLAUDE.md
 notes.md
+.env
+.env.*

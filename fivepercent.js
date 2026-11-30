@@ -18,8 +18,12 @@ function fileKindForPath(filePath) {
 }
 
 async function extractPdfPayload(pdfPath) {
+  return extractPdfBuffer(fs.readFileSync(pdfPath));
+}
+
+async function extractPdfBuffer(buffer) {
   const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(fs.readFileSync(pdfPath)),
+    data: new Uint8Array(buffer),
     disableWorker: true,
     isEvalSupported: false,
     useSystemFonts: true,
@@ -42,7 +46,11 @@ async function extractPdfPayload(pdfPath) {
 }
 
 async function extractXlsxPayload(xlsxPath) {
-  const workbook = await xlsx.readWorkbook(fs.readFileSync(xlsxPath));
+  return extractXlsxBuffer(fs.readFileSync(xlsxPath));
+}
+
+async function extractXlsxBuffer(buffer) {
+  const workbook = await xlsx.readWorkbook(buffer);
   const parsed = parser.extractHoldingsFromSheetRows(workbook.rows);
   if (!parsed.rows.length) {
     throw new Error("No ownership rows were extracted from this spreadsheet.");
@@ -51,6 +59,17 @@ async function extractXlsxPayload(xlsxPath) {
     ...parsed,
     payload: parser.buildPayload(parsed.rows, parsed.groupHints),
   };
+}
+
+// Parse an in-memory PDF/XLSX. `kind` is "pdf" or "xlsx".
+async function extractBuffer(buffer, kind) {
+  if (kind === "xlsx") {
+    return await extractXlsxBuffer(buffer);
+  }
+  if (kind === "pdf") {
+    return await extractPdfBuffer(buffer);
+  }
+  throw new Error("Unsupported file type. Provide a PDF or XLSX file.");
 }
 
 async function extractPayload(filePath) {
@@ -182,6 +201,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  extractBuffer,
   extractPayload,
   printPayload,
 };

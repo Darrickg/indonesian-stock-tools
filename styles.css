@@ -469,3 +469,19 @@ body {
     align-items: flex-start;
   }
 }
+
+.tool-link {
+  display: inline-block;
+  margin-top: 0.6rem;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.tool-link:hover {
+  background: var(--accent);
+  color: #fff;
+}
