@@ -67,8 +67,19 @@ function rowsOf(payload) {
       pct: main.pct_owned,
       pctChange: main.pct_change,
       entries: g.entries,
+      adjust: isAdjust(main),
     };
   });
+}
+
+// Same rule as the pipeline's corporate-action check: shares ×1.5+ (or ÷1.5+)
+// with an unchanged % is a split or bonus shares, not a trade.
+function isAdjust(e) {
+  const after = e.shares_owned;
+  const before = after - (e.shares_change || 0);
+  if (!before || !after || e.pct_change === null || e.pct_change === undefined) return false;
+  const ratio = after / before;
+  return Math.abs(e.pct_change) < 0.02 && (ratio >= 1.5 || ratio <= 1 / 1.5);
 }
 
 const pctMove = (p, shares) => {
@@ -86,15 +97,17 @@ function accountsCell(r) {
 
 function dateNote(payload, m) {
   const d = payload.reportDate;
-  if (!d) return "";
-  const head = `${t("readerReportFor", fmtDate(d))}${payload.prevDate ? ` · ${t("readerComparedTo", fmtDate(payload.prevDate))}` : ""}`;
-  let note = "";
-  if (m && m.dates && m.dates.includes(d)) {
-    note = `<a href="${d === m.latest ? "#/" : `#/day/${esc(d)}`}">${esc(t("readerOnSite"))}</a>`;
-  } else if (m && m.latest && d > m.latest) {
-    note = esc(t("readerNewer", fmtDate(m.latest)));
-  }
-  return `<p class="reader-date"><strong>${esc(head)}</strong>${note ? `<br><span class="muted">${note}</span>` : ""}</p>`;
+  const latest = m && m.latest;
+  const onSite = d && m && m.dates && m.dates.includes(d);
+  const head = d ? `<p class="reader-date"><strong>${esc(t("readerReportFor", fmtDate(d)))}${payload.prevDate ? ` · ${esc(t("readerComparedTo", fmtDate(payload.prevDate)))}` : ""}</strong>
+    ${onSite ? `<br><a href="${d === latest ? "#/" : `#/day/${esc(d)}`}">${esc(t("readerOnSite"))}</a>` : ""}</p>` : "";
+  if (onSite) return head;
+  // Not on the site yet (or unknown): say what this quick read can't show.
+  const lines = [];
+  if (d && latest && d > latest) lines.push(t("readerNewer", fmtDate(latest)));
+  if (payload.prevDate && latest && payload.prevDate > latest) lines.push(t("readerGap", fmtDate(latest), fmtDate(d)));
+  lines.push(t("readerPartial"));
+  return `${head}<div class="notice" role="note"><p class="notice-title">${esc(t("readerProcessingTitle"))}</p>${lines.map((l) => `<p>${esc(l)}</p>`).join("")}</div>`;
 }
 
 function drawResults(el, m) {
@@ -103,8 +116,8 @@ function drawResults(el, m) {
   const { payload, name } = last;
   const rows = rowsOf(payload);
   const s = payload.summary || {};
-  const buyers = rows.filter((r) => r.sharesChange > 0).length;
-  const sellers = rows.filter((r) => r.sharesChange < 0).length;
+  const buyers = rows.filter((r) => r.sharesChange > 0 && !r.adjust).length;
+  const sellers = rows.filter((r) => r.sharesChange < 0 && !r.adjust).length;
   out.innerHTML = `${dateNote(payload, m)}
     <div class="kpis reader-kpis">
       ${[["readerHolders", rows.length, ""], ["readerBuying", buyers, "pos"], ["readerSelling", sellers, "neg"], ["readerStocks", s.tickers, ""], ["readerRows", s.total_rows, "muted"]]
@@ -121,9 +134,10 @@ function drawResults(el, m) {
         { label: t("colTicker"), html: (r) => stockLink(r.ticker), sort: (r) => r.ticker, csv: (r) => r.ticker },
         { label: t("colHolder"), html: (r) => `${esc(r.owner)}${r.country ? ` <span class="muted">${esc(r.country)}</span>` : ""}`, sort: (r) => r.owner, csv: (r) => r.owner },
         { label: t("colShares"), cls: "r num", html: (r) => esc(fmtInt(r.shares)), sort: (r) => r.shares, csv: (r) => r.shares },
-        { label: t("colChange"), cls: "r num", html: (r) => `<span class="${signClass(r.sharesChange)}">${esc(fmtSigned(r.sharesChange))}</span>`, sort: (r) => r.sharesChange, csv: (r) => r.sharesChange },
+        { label: t("colChange"), cls: "r num", html: (r) => `<span class="${r.adjust ? "muted" : signClass(r.sharesChange)}">${esc(fmtSigned(r.sharesChange))}</span>`, sort: (r) => r.sharesChange, csv: (r) => r.sharesChange },
         { label: t("colPct"), cls: "r num", html: (r) => esc(fmtPct(r.pct)), sort: (r) => r.pct, csv: (r) => r.pct },
-        { label: t("colPts"), cls: "r num", html: (r) => `<span class="${signClass(r.pctChange || r.sharesChange)}">${esc(pctMove(r.pctChange, r.sharesChange))}</span>`, sort: (r) => r.pctChange, csv: (r) => r.pctChange },
+        { label: t("colPts"), cls: "r num", html: (r) => (r.adjust ? `<span class="ev ev-adjust" title="${esc(t("readerAdjustHelp"))}">${esc(t("ev_adjust"))}</span>`
+          : `<span class="${signClass(r.pctChange || r.sharesChange)}">${esc(pctMove(r.pctChange, r.sharesChange))}</span>`), sort: (r) => r.pctChange, csv: (r) => r.pctChange },
         { label: t("readerAccountsCol"), html: accountsCell, sort: (r) => r.entries.length, csv: (r) => r.entries.map((e) => e.sekuritas).join(" | ") },
       ],
       rows: shown, sortBy: 3, limit: 100, csvName: `idx-5pct-${payload.reportDate || "file"}.csv`,

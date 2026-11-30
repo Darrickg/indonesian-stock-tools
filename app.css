@@ -356,3 +356,6 @@ details.custody li { padding: 2px 0; }
 details.accounts summary { cursor: pointer; color: var(--accent); white-space: nowrap; }
 details.accounts ul { list-style: none; margin: 0.3rem 0 0; padding: 0; font-size: 0.8rem; }
 details.accounts li { display: flex; justify-content: space-between; gap: 0.8rem; padding: 2px 0; border-top: 1px solid var(--line); }
+.notice { margin: 0 0 1rem; padding: 0.7rem 1rem; border-radius: 10px; background: color-mix(in srgb, #f2c46d 18%, var(--card)); border: 1px solid color-mix(in srgb, #c89a3a 35%, var(--line)); font-size: 0.85rem; }
+.notice p { margin: 0.2rem 0; max-width: 90ch; }
+.notice-title { font-weight: 600; }
