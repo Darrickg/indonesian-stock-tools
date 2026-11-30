@@ -31,6 +31,54 @@ function impliedOutstanding(shares, pct) {
   return shares > 0 && pct > 0 ? Math.round(shares / (pct / 100)) : null;
 }
 
+// Some PDF days give a holder another row's percentage (e.g. 40.47% on a
+// 7.6% stake) while the share count is right. Share counts are what the
+// report adds up, so a percentage that disagrees with shares / outstanding is
+// recomputed from the shares. Outstanding shares come from the ticker's other
+// holders today and on the previous day; at least two must agree (within 3%),
+// otherwise nothing is changed. Mutates positions; returns the corrections.
+const PCT_TOLERANCE = { points: 0.3, relative: 0.1 };
+function fixPercentages(positions, openPos) {
+  const estimates = new Map(); // ticker -> [{ holder, outstanding }]
+  const add = (ticker, holder, shares, pct) => {
+    if (shares > 0 && pct > 0.5) {
+      if (!estimates.has(ticker)) {
+        estimates.set(ticker, []);
+      }
+      estimates.get(ticker).push({ holder: String(holder), outstanding: (shares * 100) / pct });
+    }
+  };
+  for (const p of positions) {
+    add(p.ticker, p.holder_id, p.shares, p.pct);
+  }
+  for (const [key, open] of openPos) {
+    const [holder, ticker] = key.split("|");
+    add(ticker, holder, open.shares, open.pct);
+  }
+  const fixed = [];
+  for (const p of positions) {
+    if (!(p.shares > 0) || !(p.pct > 0)) {
+      continue;
+    }
+    const pool = (estimates.get(p.ticker) || []).filter((e) => e.holder !== String(p.holder_id)).map((e) => e.outstanding).sort((a, b) => a - b);
+    if (pool.length < 2) {
+      continue;
+    }
+    const median = pool[Math.floor(pool.length / 2)];
+    if (pool.filter((v) => Math.abs(v - median) / median <= 0.03).length < 2) {
+      continue;
+    }
+    const implied = (p.shares * 100) / median;
+    if (implied > 100 || Math.abs(p.pct - implied) <= Math.max(PCT_TOLERANCE.points, PCT_TOLERANCE.relative * implied)) {
+      continue;
+    }
+    fixed.push({ ticker: p.ticker, holder_id: p.holder_id, reported: p.pct, fixed: Math.round(implied * 100) / 100 });
+    p.pct = Math.round(implied * 100) / 100;
+    p.pct_change = null; // the reported change is from the same wrong row
+  }
+  return fixed;
+}
+
 // One event per (holder, ticker) per day, or none when nothing happened.
 //   pos:  merged position { holder_id, ticker, shares, change, pct, pct_change, accounts[] }
 //   open: currently open interval for that holder/ticker or undefined
@@ -272,4 +320,4 @@ function computeFlags(ctx) {
   return flags;
 }
 
-module.exports = { RULES, addDays, advanceStreak, computeFlags, isStreakMilestone, markCorporateActions, direction, eventFor, impliedOutstanding, round4, vanishedEvent };
+module.exports = { RULES, addDays, advanceStreak, computeFlags, fixPercentages, isStreakMilestone, markCorporateActions, direction, eventFor, impliedOutstanding, round4, vanishedEvent };

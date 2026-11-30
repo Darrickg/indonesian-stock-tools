@@ -6,6 +6,7 @@
 //   node pipeline/run.js ingest [--from YYYY-MM-DD] [--max-days N] [--summary-file FILE]
 //   node pipeline/run.js digest [--date YYYY-MM-DD] [--lang id|en] [--telegram]
 //   node pipeline/run.js status
+//   node pipeline/run.js audit-holders     names and links worth a human look
 //
 // Env: SUPABASE_DB_URL (or "pglite" for an in-memory database), plus the
 // archive settings read by pipeline/lib/storage (ARCHIVE_BACKEND, ...).
@@ -41,6 +42,29 @@ async function status(db) {
      and r.report_date > (select min(report_date) from report_days) order by 1`,
   );
   return { days, files, rejected, gaps, warnings };
+}
+
+// Holder identity review: unreadable display names, continuity links whose
+// name shares no word with the holder (renames or mistakes; add mistakes to
+// pipeline/holder-overrides.json "separate"), and links refused for lack of
+// evidence on recent days.
+async function auditHolders(db) {
+  const { isReadableName, namesOverlap } = require("./lib/holders");
+  const holders = (await db.query("select id, display_name, kind, last_seen from holders")).rows;
+  const unreadable = holders.filter((h) => !isReadableName(h.display_name))
+    .map((h) => ({ id: h.id, name: h.display_name, last_seen: h.last_seen }));
+  const links = (await db.query(
+    `select a.alias_key, a.linked_on, a.detail, h.id, h.display_name from holder_aliases a join holders h on h.id = a.holder_id
+     where a.reason = 'continuity' and a.detail->>'shares' is not null order by a.linked_on`,
+  )).rows;
+  const unrelatedLinks = links.filter((l) => !namesOverlap(l.alias_key, l.display_name))
+    .map((l) => ({ name: l.alias_key, holder: l.display_name, holder_id: l.id, ticker: l.detail.ticker, shares: l.detail.shares, linked_on: l.linked_on }));
+  const refused = (await db.query(
+    `select report_date, checks->'unlinked_names' as names from source_files
+     where status = 'ingested' and jsonb_array_length(coalesce(checks->'unlinked_names', '[]'::jsonb)) > 0
+     order by report_date desc limit 30`,
+  )).rows.flatMap((r) => r.names.map((n) => ({ date: r.report_date, ...n })));
+  return { holders: holders.length, unreadable, unrelated_links: unrelatedLinks, refused_links: refused };
 }
 
 async function main() {
@@ -93,10 +117,12 @@ async function main() {
           }
         }
       }
+    } else if (cmd === "audit-holders") {
+      console.log(JSON.stringify(await auditHolders(db), null, 1));
     } else if (cmd === "status") {
       console.log(JSON.stringify(await status(db), null, 1));
     } else {
-      console.error("usage: run.js migrate | ingest [--from DATE] [--max-days N] | digest [--date D] [--lang L] [--telegram] | status");
+      console.error("usage: run.js migrate | ingest [--from DATE] [--max-days N] | digest [--date D] [--lang L] [--telegram] | status | audit-holders");
       process.exitCode = 2;
     }
   } finally {

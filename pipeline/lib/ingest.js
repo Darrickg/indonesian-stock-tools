@@ -16,7 +16,7 @@ const parser = require("../../fivepercent-parser.js");
 const { extractBuffer } = require("../../fivepercent.js");
 const { insertMany } = require("./db");
 const { migrate } = require("./migrate");
-const { classifyHolder } = require("./holders");
+const { accountKey, bestName, classifyHolder, isReadableName, namesOverlap } = require("./holders");
 const A = require("./analysis");
 
 const MIN_POSITIONS = 1000;
@@ -25,6 +25,20 @@ const CONTINUITY_WARN = 0.05;
 // until it has been missing from this many consecutive reports (PDF parse
 // glitches make holders flicker for 1-3 days; ~70% of such gaps close).
 const VANISH_GRACE_DAYS = 3;
+const OVERRIDES_FILE = path.join(__dirname, "..", "holder-overrides.json");
+
+// Manual corrections to holder matching (pipeline/holder-overrides.json):
+//   same:     [[name, holder name]]  always treat name as that holder
+//   separate: [[name, holder name]]  never link name to that holder
+// Names are compared by their normalized key.
+function loadOverrides(file = OVERRIDES_FILE) {
+  const keyOf = (name) => parser.normalizeOwnerKey(name)[1];
+  const raw = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+  return {
+    same: new Map((raw.same || []).map(([a, h]) => [keyOf(a), keyOf(h)])),
+    separate: new Set((raw.separate || []).map(([a, h]) => `${keyOf(a)}|${keyOf(h)}`)),
+  };
+}
 
 function parserVersion() {
   const hash = crypto.createHash("sha256");
@@ -125,6 +139,7 @@ async function loadState(db) {
     days: [],
     recent: [], // [{ date, events }] for the flag window
     streaks: new Map(),
+    overrides: loadOverrides(),
   };
   for (const r of (await db.query("select id, holder_key, display_name from holders")).rows) {
     state.holders.set(r.holder_key, { id: r.id, name: r.display_name });
@@ -211,8 +226,10 @@ function resolveHolders(state, positions, date) {
   const resolved = [];
   const unknown = [];
   const present = new Set();
+  const { same, separate } = state.overrides || { same: new Map(), separate: new Set() };
   for (const p of positions) {
-    const id = state.aliases.get(p.owner_key) ?? (state.holders.get(p.owner_key) || {}).id;
+    const forced = same.has(p.owner_key) ? (state.holders.get(same.get(p.owner_key)) || {}).id : undefined;
+    const id = forced ?? state.aliases.get(p.owner_key) ?? (state.holders.get(p.owner_key) || {}).id;
     if (id !== undefined) {
       resolved.push({ ...p, holder_id: id });
       present.add(`${id}|${p.ticker}`);
@@ -230,16 +247,44 @@ function resolveHolders(state, positions, date) {
     openByTicker.get(ticker).push({ holderId: Number(holderId), open });
   }
 
+  // Custodian accounts of each open holding, for the continuity evidence test.
+  const openAccounts = new Map();
+  for (const key of state.openAcc.keys()) {
+    const [holderId, ticker, account] = key.split("|");
+    const k = `${holderId}|${ticker}`;
+    if (!openAccounts.has(k)) {
+      openAccounts.set(k, new Set());
+    }
+    openAccounts.get(k).add(accountKey(account));
+  }
+  const allowed = (p, holderId) => !separate.has(`${p.owner_key}|${state.keys.get(holderId)}`);
+  // Equal share counts alone can be a coincidence (round numbers like
+  // 3,000,000,000). A new readable name must keep a word of the old name or
+  // the custodian account (Adaro Energy -> Alamtri Resources, same account).
+  const evidence = (p, holderId) => {
+    if (!isReadableName(p.owner_key)) {
+      return true; // truncated PDF name ("TBK", "CO LTD"): the numbers are all there is
+    }
+    if (namesOverlap(p.owner_key, state.keys.get(holderId) || "") || namesOverlap(p.owner_key, state.names.get(holderId) || "")) {
+      return true;
+    }
+    const theirs = openAccounts.get(`${holderId}|${p.ticker}`);
+    return Boolean(theirs) && p.accounts.some((a) => a.sekuritas && theirs.has(accountKey(a.sekuritas)));
+  };
+
   const links = [];
+  const rejectedLinks = [];
   const creates = new Map(); // owner_key -> position (first seen)
   const pendingNew = [];
   for (const p of unknown) {
     const before = p.change !== null && p.change !== undefined ? p.shares - p.change : null;
     if (before && before > 0) {
       const cands = (openByTicker.get(p.ticker) || []).filter(
-        (c) => c.open.shares === before && !present.has(`${c.holderId}|${p.ticker}`),
+        (c) => c.open.shares === before && !present.has(`${c.holderId}|${p.ticker}`) && allowed(p, c.holderId),
       );
-      if (cands.length === 1) {
+      if (cands.length === 1 && !evidence(p, cands[0].holderId)) {
+        rejectedLinks.push({ ticker: p.ticker, name: p.owner, holder: state.names.get(cands[0].holderId), shares: before });
+      } else if (cands.length === 1) {
         const holderId = cands[0].holderId;
         state.aliases.set(p.owner_key, holderId);
         links.push({ alias_key: p.owner_key, holder_id: holderId, ticker: p.ticker, name: p.owner, shares: before });
@@ -253,6 +298,9 @@ function resolveHolders(state, positions, date) {
     // of the ticker has all its name tokens inside it.
     const tokens = new Set(p.owner_key.split(" "));
     const contained = [...new Set((openByTicker.get(p.ticker) || []).map((c) => c.holderId))].filter((id) => {
+      if (!allowed(p, id)) {
+        return false;
+      }
       const key = state.keys.get(id) || "";
       const parts = key.split(" ").filter(Boolean);
       return parts.length >= 2 && key !== p.owner_key && parts.every((t) => tokens.has(t));
@@ -270,7 +318,7 @@ function resolveHolders(state, positions, date) {
     }
     pendingNew.push(p);
   }
-  return { resolved, links, creates, pendingNew, date };
+  return { resolved, links, rejectedLinks, creates, pendingNew, date };
 }
 
 function checkFile(parsed, positions, state, minPositions) {
@@ -337,12 +385,13 @@ async function applyDay(db, state, file, parsed, opts) {
     return { ok: false, errors };
   }
 
-  const { resolved, links, creates, pendingNew } = resolveHolders(state, positions, date);
+  const { resolved, links, rejectedLinks, creates, pendingNew } = resolveHolders(state, positions, date);
   const withTotal = positions.filter((p) => p.reported_total !== null && p.reported_total !== undefined && p.shares > 0);
   const balanced = withTotal.filter((p) => p.shares === p.reported_total).length;
   const balance = { with_total: withTotal.length, balanced, rate: withTotal.length ? Math.round((balanced / withTotal.length) * 10000) / 10000 : null };
   const checks = { balance, positions: positions.length, rows: parsed.rows.length, tickers: new Set(positions.map((p) => p.ticker)).size,
-    prev_date: parsed.prevDate, prev_day_ingested: prevDay, new_holders: creates.size, linked_names: links.length, warnings: [] };
+    prev_date: parsed.prevDate, prev_day_ingested: prevDay, new_holders: creates.size, linked_names: links.length,
+    unlinked_names: rejectedLinks.slice(0, 20), warnings: [] };
   if (balance.rate !== null && balance.rate < 0.85) {
     checks.warnings.push(`only ${(balance.rate * 100).toFixed(1)}% of holders add up to their printed combined totals`);
   }
@@ -376,6 +425,10 @@ async function applyDay(db, state, file, parsed, opts) {
     }
     const all = [...resolved, ...pendingNew.map((p) => ({ ...p, holder_id: state.holders.get(p.owner_key).id }))];
     const merged = mergeByHolder(all);
+    const pctFixed = A.fixPercentages(merged, state.openPos);
+    if (pctFixed.length) {
+      checks.pct_fixed = { count: pctFixed.length, examples: pctFixed.slice(0, 10) };
+    }
 
     if (prevDay && parsed.prevDate === prevDay) {
       checks.continuity = continuityCheck(state, merged);
@@ -556,7 +609,7 @@ async function applyDay(db, state, file, parsed, opts) {
       }
     }
     await insertMany(q, "holder_names", ["holder_id", "name", "first_seen", "last_seen"], nameRows,
-      "on conflict (holder_id, name) do update set last_seen = excluded.last_seen");
+      "on conflict (holder_id, name) do update set last_seen = excluded.last_seen, days = holder_names.days + 1");
 
     const tickerNames = new Map();
     for (const pos of merged) {
@@ -720,7 +773,41 @@ async function ingest({ db, storage, log = console.log, from = null, maxDays = I
       }
     }
   }
+  // Cheap, and picks up naming/classification rule changes without a rebuild.
+  summary.renamed = await refreshHolders(db);
   return summary;
 }
 
-module.exports = { compareCandidates, ingest, parserVersion, toTimestamp };
+// Display name = the most-seen readable spelling; kind follows that name.
+// Fixes holders created from a PDF-fused or truncated name ("LTD").
+async function refreshHolders(db) {
+  const rows = (await db.query(
+    `select h.id, h.display_name, h.kind, n.name, n.days, n.last_seen
+     from holders h join holder_names n on n.holder_id = h.id`,
+  )).rows;
+  const byHolder = new Map();
+  for (const r of rows) {
+    if (!byHolder.has(r.id)) {
+      byHolder.set(r.id, { current: r.display_name, kind: r.kind, spellings: [] });
+    }
+    byHolder.get(r.id).spellings.push(r);
+  }
+  const updates = [];
+  for (const [id, h] of byHolder) {
+    const name = bestName(h.spellings) || h.current;
+    const kind = classifyHolder(name);
+    if (name !== h.current || kind !== h.kind) {
+      updates.push([id, name, kind]);
+    }
+  }
+  if (updates.length) {
+    await db.query(
+      `update holders h set display_name = u.n, kind = u.k
+       from unnest($1::bigint[], $2::text[], $3::text[]) as u(i, n, k) where h.id = u.i`,
+      [updates.map((u) => u[0]), updates.map((u) => u[1]), updates.map((u) => u[2])],
+    );
+  }
+  return updates.length;
+}
+
+module.exports = { compareCandidates, ingest, loadOverrides, parserVersion, refreshHolders, resolveHolders, toTimestamp };

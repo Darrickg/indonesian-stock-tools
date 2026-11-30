@@ -118,3 +118,22 @@ test("share jumps with an unchanged % are corporate actions, not trades", () => 
   // Adjust events never become big moves or streaks.
   assert.ok(!flagsFor([evs[0]]).some((f) => f.rule === "big_move" || f.rule.endsWith("_streak")));
 });
+
+test("fixPercentages recomputes a % that disagrees with shares / outstanding", () => {
+  const { fixPercentages } = require("../../pipeline/lib/analysis");
+  // MDKA-like: outstanding ~24.46bn; a 1.85bn stake reported as 40.47%.
+  const positions = [
+    { ticker: "MDKA", holder_id: 1, shares: 1849197014, pct: 40.47, pct_change: 0 },
+    { ticker: "MDKA", holder_id: 2, shares: 4643990976, pct: 18.99, pct_change: 0 },
+    { ticker: "MDKA", holder_id: 3, shares: 1552000000, pct: 6.35, pct_change: 0 },
+  ];
+  const open = new Map([["2|MDKA", { shares: 4643990976, pct: 18.99 }], ["3|MDKA", { shares: 1552000000, pct: 6.35 }]]);
+  const fixed = fixPercentages(positions, open);
+  assert.strictEqual(fixed.length, 1);
+  assert.ok(Math.abs(positions[0].pct - 7.56) < 0.02, positions[0].pct);
+  assert.strictEqual(positions[0].pct_change, null);
+  // Consistent figures and lone holders are left alone.
+  const ok = [{ ticker: "ABCD", holder_id: 1, shares: 100, pct: 10, pct_change: 1 }];
+  assert.strictEqual(fixPercentages(ok, new Map()).length, 0);
+  assert.strictEqual(ok[0].pct, 10);
+});
