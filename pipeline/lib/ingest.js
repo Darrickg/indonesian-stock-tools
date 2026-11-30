@@ -387,7 +387,81 @@ function resolveHolders(state, rawPositions, date, { format } = {}) {
     }
     pendingNew.push(p);
   }
-  return { resolved, links, rejectedLinks, creates, pendingNew, strayRows, date };
+
+  const splitRows = format === "pdf" ? rejoinSplitRows() : [];
+  return { resolved, links, rejectedLinks, creates, pendingNew, strayRows, splitRows, date };
+
+  // Split rows: on some PDF days one holder's account lines come out under
+  // several made-up owner names, e.g. ASABRI's single MYRX custody account as
+  // "ASABRI" + "PT ASABRI (PERSERO) - DAPEN TNI" + a leaked-phrase name on
+  // 20 Aug 2025, or two of Sriboga's PZZA accounts under a fused name on
+  // 31 Mar 2026. New names on a ticker are that holder's rows when they claim
+  // unchanged shares since the previous report (a real newcomer shows a
+  // change), use only custodian accounts the holder has there, and their
+  // shares add up exactly to what the holder is missing today; exactly one
+  // holder and one set of rows must fit. No alias or name is stored.
+  function rejoinSplitRows() {
+    const out = [];
+    const today = new Map();
+    for (const r of resolved) {
+      const k = `${r.holder_id}|${r.ticker}`;
+      today.set(k, (today.get(k) || 0) + r.shares);
+    }
+    const byTicker = new Map();
+    pendingNew.forEach((p, i) => {
+      if (p.shares > 0 && p.change === 0 && p.accounts.length && p.accounts.every((a) => a.sekuritas)) {
+        if (!byTicker.has(p.ticker)) {
+          byTicker.set(p.ticker, []);
+        }
+        byTicker.get(p.ticker).push(i);
+      }
+    });
+    const taken = new Set();
+    for (const [ticker, idxs] of byTicker) {
+      if (idxs.length > 12) {
+        continue;
+      }
+      const fits = [];
+      for (const holderId of new Set((openByTicker.get(ticker) || []).map((c) => c.holderId))) {
+        const key = `${holderId}|${ticker}`;
+        const missing = state.openPos.get(key).shares - (today.get(key) || 0);
+        const theirs = openAccounts.get(key);
+        if (missing <= 0 || !theirs) {
+          continue;
+        }
+        const usable = idxs.filter((i) => allowed(pendingNew[i], holderId)
+          && pendingNew[i].accounts.every((a) => theirs.has(accountKey(a.sekuritas))));
+        for (let mask = 1; mask < 1 << usable.length; mask += 1) {
+          const rows = usable.filter((_, j) => (mask >> j) & 1);
+          if (rows.reduce((s, i) => s + pendingNew[i].shares, 0) === missing) {
+            fits.push({ holderId, rows });
+          }
+        }
+      }
+      if (fits.length !== 1) {
+        continue;
+      }
+      const { holderId, rows } = fits[0];
+      for (const i of rows) {
+        const p = pendingNew[i];
+        taken.add(i);
+        resolved.push({ ...p, owner_names: [], holder_id: holderId });
+        out.push({ ticker, name: p.owner, shares: p.shares, holder: state.names.get(holderId) });
+      }
+      present.add(`${holderId}|${ticker}`);
+    }
+    if (taken.size) {
+      const kept = pendingNew.filter((_, i) => !taken.has(i));
+      pendingNew.length = 0;
+      pendingNew.push(...kept);
+      for (const k of [...creates.keys()]) {
+        if (!kept.some((p) => p.owner_key === k)) {
+          creates.delete(k);
+        }
+      }
+    }
+    return out;
+  }
 }
 
 function checkFile(parsed, positions, state, minPositions) {
@@ -454,7 +528,7 @@ async function applyDay(db, state, file, parsed, opts) {
     return { ok: false, errors };
   }
 
-  const { resolved, links, rejectedLinks, creates, pendingNew, strayRows } = resolveHolders(state, positions, date, { format: file.format });
+  const { resolved, links, rejectedLinks, creates, pendingNew, strayRows, splitRows } = resolveHolders(state, positions, date, { format: file.format });
   const withTotal = positions.filter((p) => p.reported_total !== null && p.reported_total !== undefined && p.shares > 0);
   const balanced = withTotal.filter((p) => p.shares === p.reported_total).length;
   const balance = { with_total: withTotal.length, balanced, rate: withTotal.length ? Math.round((balanced / withTotal.length) * 10000) / 10000 : null };
@@ -463,6 +537,9 @@ async function applyDay(db, state, file, parsed, opts) {
     unlinked_names: rejectedLinks.slice(0, 20), warnings: [] };
   if (strayRows.length) {
     checks.stray_leaked_rows = strayRows.slice(0, 20);
+  }
+  if (splitRows.length) {
+    checks.split_rows = splitRows.slice(0, 20);
   }
   if (balance.rate !== null && balance.rate < 0.85) {
     checks.warnings.push(`only ${(balance.rate * 100).toFixed(1)}% of holders add up to their printed combined totals`);

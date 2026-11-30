@@ -149,3 +149,30 @@ test("a stray leaked-phrase row goes to the ticker's missing holder, never to th
   assert.strictEqual(lost.resolved.length, 0);
   assert.strictEqual(lost.strayRows[0].holder, null);
 });
+
+test("split rows: made-up names on one holder's accounts adding up to what it is missing rejoin it (PDF only)", () => {
+  const acct = "BANK MANDIRI, PT - CUSTODY";
+  const row = (owner, shares, change = 0) => ({ ...position(owner, acct), shares, change, pct: null, accounts: [{ sekuritas: acct, shares }] });
+  // MYRX 20 Aug 2025: ASABRI's one custody account printed as three owners.
+  const rows = [row("ASABRI", 1000000000), row("PT ASABRI (PERSERO) - DAPEN TNI", 800000000),
+    row("PERUSAHAAN PERSEROAN (PERSERO) PT. ADARO STRATEGIC INVESTMENTS", 1200000000)];
+  const r = resolveHolders(stateWith({ holderName: "PERUSAHAAN PERSEROAN (PERSERO) PT. ASABRI", account: acct }), rows, "2026-01-02", { format: "pdf" });
+  assert.deepStrictEqual(r.resolved.map((p) => p.holder_id), [1, 1, 1]);
+  assert.ok(r.resolved.every((p) => p.owner_names.length === 0));
+  assert.strictEqual(r.pendingNew.length, 0);
+  assert.strictEqual(r.creates.size, 0);
+  assert.strictEqual(r.splitRows.length, 3);
+
+  // The holder still present with part of its shares (PZZA 31 Mar 2026).
+  const part = resolveHolders(stateWith({ holderName: "SRIBOGA RATURAYA", account: acct }),
+    [row("Sriboga Raturaya, PT", 2000000000), row("JPMCB NA AIF CLT RE-THE SCOTTISH ORIENTAL", 1000000000)], "2026-01-02", { format: "pdf" });
+  assert.deepStrictEqual(part.resolved.map((p) => p.holder_id), [1, 1]);
+
+  // A real newcomer shows a change (it bought): left alone, as is anything
+  // that doesn't add up exactly, uses another custodian, or comes from an XLSX.
+  const keep = (positions, opts = { format: "pdf" }) => resolveHolders(stateWith({ holderName: "SRIBOGA RATURAYA", account: acct }), positions, "2026-01-02", opts);
+  assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000, -1000000000), row("NEW BUYER LTD", 1000000000, 1000000000)]).pendingNew.length, 1);
+  assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), row("NEW BUYER LTD", 999999999)]).pendingNew.length, 1);
+  assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), { ...row("NEW BUYER LTD", 1000000000), accounts: [{ sekuritas: "PT BCA SEKURITAS", shares: 1000000000 }] }]).pendingNew.length, 1);
+  assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), row("NEW BUYER LTD", 1000000000)], { format: "xlsx" }).pendingNew.length, 1);
+});
