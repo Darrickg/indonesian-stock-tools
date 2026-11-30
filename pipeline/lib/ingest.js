@@ -424,8 +424,45 @@ function resolveHolders(state, rawPositions, date, { format } = {}) {
       }
     });
     const taken = new Set();
+    // Repeats: the PDF printed a holder's account lines a second time under
+    // made-up names, e.g. ASABRI's four PCAR custody lines on 26 Mar 2026 under
+    // its own (cut-off) name and again as "ASABRI" + a leaked-phrase name.
+    // Every line of such a row equals an unused line of one holder present
+    // today (same custodian, same shares); the row is dropped.
+    const lines = new Map(); // holder|ticker -> unused "account|shares" lines
+    for (const r of resolved) {
+      const k = `${r.holder_id}|${r.ticker}`;
+      if (!lines.has(k)) {
+        lines.set(k, []);
+      }
+      for (const a of r.accounts || []) {
+        lines.get(k).push(`${accountKey(a.sekuritas || "")}|${a.shares}`);
+      }
+    }
     for (const [ticker, idxs] of byTicker) {
-      if (idxs.length > 12) {
+      for (const i of idxs) {
+        const p = pendingNew[i];
+        const fits = [];
+        for (const holderId of new Set(resolved.filter((r) => r.ticker === ticker).map((r) => r.holder_id))) {
+          const pool = [...lines.get(`${holderId}|${ticker}`)];
+          const ok = allowed(p, holderId) && pointsAt(p, holderId) && p.accounts.every((a) => {
+            const j = pool.indexOf(`${accountKey(a.sekuritas)}|${a.shares}`);
+            return j >= 0 && pool.splice(j, 1);
+          });
+          if (ok) {
+            fits.push({ holderId, pool });
+          }
+        }
+        if (fits.length === 1) {
+          lines.set(`${fits[0].holderId}|${ticker}`, fits[0].pool);
+          taken.add(i);
+          out.push({ ticker, name: p.owner, shares: p.shares, holder: state.names.get(fits[0].holderId), repeat: true });
+        }
+      }
+    }
+    for (const [ticker, all] of byTicker) {
+      const idxs = all.filter((i) => !taken.has(i));
+      if (!idxs.length || idxs.length > 12) {
         continue;
       }
       const fits = [];

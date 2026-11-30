@@ -175,6 +175,17 @@ test("split rows: made-up names on one holder's accounts adding up to what it is
   assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), row("NEW BUYER LTD", 999999999)]).pendingNew.length, 1);
   assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), { ...row("NEW BUYER LTD", 1000000000), accounts: [{ sekuritas: "PT BCA SEKURITAS", shares: 1000000000 }] }]).pendingNew.length, 1);
   assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), row("NEW BUYER LTD", 1000000000)], { format: "xlsx" }).pendingNew.length, 1);
+  // Repeats: the holder's own lines printed again under made-up names (PCAR
+  // 26 Mar 2026) are dropped; a newcomer whose lines differ is kept.
+  const lines = (owner, shares) => ({ ...row(owner, shares.reduce((a, b) => a + b, 0)), accounts: shares.map((n) => ({ sekuritas: acct, shares: n })) });
+  const rep = resolveHolders(stateWith({ holderName: "PERUSAHAAN PERSEROAN (PERSERO) PT. ASABRI", account: acct }),
+    [lines("PERUSAHAAN PERSEROAN (PERSERO) PT", [1800000000, 1200000000]), lines("ASABRI", [1800000000]),
+      lines("ADARO STRATEGIC INVESTMENTS PERUSAHAAN PERSEROAN (PERSERO) PT.", [1200000000])], "2026-01-02", { format: "pdf" });
+  assert.strictEqual(rep.pendingNew.length, 0);
+  assert.strictEqual(rep.creates.size, 0);
+  assert.deepStrictEqual(rep.resolved.map((p) => p.shares), [3000000000]);
+  assert.ok(rep.splitRows.every((x) => x.repeat));
+  assert.strictEqual(keep([lines("Sriboga Raturaya, PT", [1800000000, 1200000000]), lines("SRIBOGA NEW ARM", [1200000001])]).pendingNew.length, 1);
   // A separate holder at the same custodian whose name has nothing to do with
   // this one stays separate even when the numbers fit (GIC on ARTO, Jan 2024).
   assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), row("GOVERNMENT OF SINGAPORE", 1000000000)]).pendingNew.length, 1);
