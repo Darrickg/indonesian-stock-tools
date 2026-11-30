@@ -77,14 +77,16 @@ function fixPercentages(positions, openPos) {
     const others = [...todays].filter(([h]) => h !== own);
     let median = agreed(others.map(([, v]) => v));
     if (median === null) {
-      // Too few holders today: add yesterday's figures for holders missing
-      // today, unless the share count moved today (a holder listed both days
-      // gives two different estimates: split, rights issue).
+      // Too few holders today: add yesterday's figures for this holder and for
+      // holders missing today, unless the share count moved today (another
+      // holder listed both days gives two different estimates: split, rights
+      // issue). With two whales this is how a glitched % is caught: the other
+      // whale today and this one yesterday agree on the share count.
       const yesterday = before.get(p.ticker) || new Map();
       const moved = others.some(([h, v]) => yesterday.has(h) && Math.abs(yesterday.get(h) - v) / v > 0.03);
       if (!moved) {
-        const missing = [...yesterday].filter(([h]) => h !== own && !todays.has(h)).map(([, v]) => v);
-        median = agreed([...others.map(([, v]) => v), ...missing]);
+        const earlier = [...yesterday].filter(([h]) => h === own || !todays.has(h)).map(([, v]) => v);
+        median = agreed([...others.map(([, v]) => v), ...earlier]);
       }
     }
     if (median === null) {

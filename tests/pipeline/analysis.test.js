@@ -158,4 +158,16 @@ test("fixPercentages leaves a reverse split alone and needs two distinct holders
   const twoOpen = new Map([["1|WXYZ", { shares: 100, pct: 10 }], ["2|WXYZ", { shares: 300, pct: 60 }]]);
   assert.strictEqual(fixPercentages(two, twoOpen).length, 0);
   assert.strictEqual(two[0].pct, 10);
+
+  // Two whales, one glitched today (BPFI: Batavia given another row's 40.47%):
+  // the other whale today and this one yesterday agree, so it is corrected.
+  const glitch = [
+    { ticker: "BPFI", holder_id: 1, shares: 2259723668, pct: 84.51, pct_change: 0 },
+    { ticker: "BPFI", holder_id: 2, shares: 325618044, pct: 40.47, pct_change: 0 },
+  ];
+  const glitchOpen = new Map([["1|BPFI", { shares: 2259723668, pct: 84.51 }], ["2|BPFI", { shares: 325618044, pct: 12.18 }]]);
+  const fixed = fixPercentages(glitch, glitchOpen);
+  assert.strictEqual(fixed.length, 1);
+  assert.ok(Math.abs(glitch[1].pct - 12.18) < 0.02, glitch[1].pct);
+  assert.strictEqual(glitch[0].pct, 84.51);
 });
