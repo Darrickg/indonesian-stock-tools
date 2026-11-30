@@ -143,7 +143,7 @@ export async function render(el, args, params, ctx) {
         <span class="eyebrow">${esc(t("reportFor"))}</span>
         <h1>${esc(fmtDate(day.report_date, { weekday: true }))}</h1>
         <p class="muted day-meta">${day.prev_date ? esc(t("comparedWith", fmtDate(day.prev_date))) : ""}
-          ${day.ingested_at ? ` · ${esc(t("published", fmtAgo(day.ingested_at)))}` : ""}
+          ${day.published_at ? ` · ${esc(t("published", fmtAgo(day.published_at)))}` : ""}
           ${day.source_url ? ` · <a href="${esc(day.source_url)}" rel="noopener" target="_blank">${esc(t("sourceFile"))} ↗</a>` : ""} ${quality}</p>
       </div>
       <div class="day-nav">
