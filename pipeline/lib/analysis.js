@@ -39,33 +39,55 @@ function impliedOutstanding(shares, pct) {
 // otherwise nothing is changed. Mutates positions; returns the corrections.
 const PCT_TOLERANCE = { points: 0.3, relative: 0.1 };
 function fixPercentages(positions, openPos) {
-  const estimates = new Map(); // ticker -> [{ holder, outstanding }]
-  const add = (ticker, holder, shares, pct) => {
+  // One estimate of the ticker's outstanding shares per other holder: from
+  // today's row, else from yesterday's open position.
+  const today = new Map(); // ticker -> Map(holder -> outstanding)
+  const before = new Map();
+  const add = (m, ticker, holder, shares, pct) => {
     if (shares > 0 && pct > 0.5) {
-      if (!estimates.has(ticker)) {
-        estimates.set(ticker, []);
+      if (!m.has(ticker)) {
+        m.set(ticker, new Map());
       }
-      estimates.get(ticker).push({ holder: String(holder), outstanding: (shares * 100) / pct });
+      m.get(ticker).set(String(holder), (shares * 100) / pct);
     }
   };
   for (const p of positions) {
-    add(p.ticker, p.holder_id, p.shares, p.pct);
+    add(today, p.ticker, p.holder_id, p.shares, Number(p.pct));
   }
   for (const [key, open] of openPos) {
     const [holder, ticker] = key.split("|");
-    add(ticker, holder, open.shares, open.pct);
+    add(before, ticker, holder, Number(open.shares), Number(open.pct));
   }
+  // The median of the pool, if at least two holders agree with it.
+  const agreed = (values) => {
+    if (values.length < 2) {
+      return null;
+    }
+    const sorted = [...values].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    return sorted.filter((v) => Math.abs(v - median) / median <= 0.03).length >= 2 ? median : null;
+  };
   const fixed = [];
   for (const p of positions) {
     if (!(p.shares > 0) || !(p.pct > 0)) {
       continue;
     }
-    const pool = (estimates.get(p.ticker) || []).filter((e) => e.holder !== String(p.holder_id)).map((e) => e.outstanding).sort((a, b) => a - b);
-    if (pool.length < 2) {
-      continue;
+    const own = String(p.holder_id);
+    const todays = today.get(p.ticker) || new Map();
+    const others = [...todays].filter(([h]) => h !== own);
+    let median = agreed(others.map(([, v]) => v));
+    if (median === null) {
+      // Too few holders today: add yesterday's figures for holders missing
+      // today, unless the share count moved today (a holder listed both days
+      // gives two different estimates: split, rights issue).
+      const yesterday = before.get(p.ticker) || new Map();
+      const moved = others.some(([h, v]) => yesterday.has(h) && Math.abs(yesterday.get(h) - v) / v > 0.03);
+      if (!moved) {
+        const missing = [...yesterday].filter(([h]) => h !== own && !todays.has(h)).map(([, v]) => v);
+        median = agreed([...others.map(([, v]) => v), ...missing]);
+      }
     }
-    const median = pool[Math.floor(pool.length / 2)];
-    if (pool.filter((v) => Math.abs(v - median) / median <= 0.03).length < 2) {
+    if (median === null) {
       continue;
     }
     const implied = (p.shares * 100) / median;

@@ -69,5 +69,10 @@ test("api functions return complete JSON documents", { skip, timeout: 300000 }, 
   assert.strictEqual(search.tickers[0][0], "KDTN");
   const byName = await call("api_search('putrasakti')");
   assert.ok(byName.holders.some((h) => /PUTRASAKTI/.test(h[1])));
+  // Typed % and _ are literal characters, not wildcards.
+  const wild = await call("api_search('%%')");
+  assert.strictEqual(wild.tickers.length + wild.holders.length, 0);
+  // api_tickers covers the same n reports as api_moves.
+  assert.strictEqual(tick.since, moves.since);
   await db.close();
 });

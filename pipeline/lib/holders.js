@@ -64,9 +64,24 @@ function isReadableName(name) {
 // "ALAMTRI RESOURCES" and "BANK BTPN" ~ "BANK SMBC INDONESIA" do not.
 function namesOverlap(a, b) {
   const tb = meaningfulTokens(b);
-  const same = (x, y) => x === y || (x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x)));
-  const shared = meaningfulTokens(a).filter((t) => tb.some((u) => same(t, u)));
-  return shared.some((t) => !COMMON.has(t)) || new Set(shared).size >= 2;
+  const prefix = (x, y) => x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x));
+  let distinctive = false;
+  const commonShared = new Set();
+  for (const x of meaningfulTokens(a)) {
+    for (const y of tb) {
+      if (x !== y && !prefix(x, y)) {
+        continue;
+      }
+      // Both words must be distinctive: "INDO" ~ "INDONESIA" or "JAYA" ~
+      // "JAYAWIJAYA" is no evidence. Common words count only exactly, twice.
+      if (!COMMON.has(x) && !COMMON.has(y)) {
+        distinctive = true;
+      } else if (x === y) {
+        commonShared.add(x);
+      }
+    }
+  }
+  return distinctive || commonShared.size >= 2;
 }
 
 // Text that the PDF layout leaks into neighbouring owner cells (seen on

@@ -100,6 +100,16 @@ async function syncSources(db, storage) {
 async function rebuildFrom(db, date, log) {
   log(`rebuilding history from ${date}`);
   await db.tx(async (q) => {
+    // holder_names.days counts report days per spelling. Spellings first seen
+    // before the rebuild keep their row; take back the days being re-ingested
+    // (an upper bound: they may not have appeared on every one of them).
+    await q.query(
+      `update holder_names n set
+         days = greatest(1, n.days - (select count(*) from report_days r where r.report_date >= $1 and r.report_date <= n.last_seen)),
+         last_seen = coalesce((select max(report_date) from report_days r where r.report_date < $1), n.first_seen)
+       where n.first_seen < $1 and n.last_seen >= $1`,
+      [date],
+    );
     await q.query("delete from flags where report_date >= $1", [date]);
     await q.query("delete from events where report_date >= $1", [date]);
     await q.query("delete from report_days where report_date >= $1", [date]);
@@ -209,7 +219,7 @@ function mergeByHolder(resolved) {
     }
     // The same holding listed twice under two spellings: keep one copy.
     const sig = (x) => x.accounts.map((a) => `${accountKey(a.sekuritas || "")}:${a.shares}`).sort().join("|");
-    if (p.shares === m.shares && sig(p) === sig(m)) {
+    if (p.shares === m.shares && sig(p) !== "" && sig(p) === sig(m)) {
       m.owner_names.push(...p.owner_names.filter((n) => !m.owner_names.includes(n)));
       continue;
     }
@@ -228,7 +238,7 @@ function mergeByHolder(resolved) {
 // existing holder when the numbers prove continuity (their "before" shares
 // equal exactly one holder who is missing today in the same ticker);
 // otherwise a new holder is created.
-function resolveHolders(state, rawPositions, date) {
+function resolveHolders(state, rawPositions, date, { format } = {}) {
   const positions = rawPositions.map((p) => ({ ...p, owner_key: stripLeakedText(p.owner_key) }));
   const resolved = [];
   const unknown = [];
@@ -236,7 +246,7 @@ function resolveHolders(state, rawPositions, date) {
   const present = new Set();
   const { same, separate } = state.overrides || { same: new Map(), separate: new Set() };
   for (const p of positions) {
-    if (strayLeakedRow(p.owner_key, p.ticker)) {
+    if (format === "pdf" && strayLeakedRow(p.owner_key, p.ticker)) {
       stray.push(p);
       continue;
     }
@@ -444,7 +454,7 @@ async function applyDay(db, state, file, parsed, opts) {
     return { ok: false, errors };
   }
 
-  const { resolved, links, rejectedLinks, creates, pendingNew, strayRows } = resolveHolders(state, positions, date);
+  const { resolved, links, rejectedLinks, creates, pendingNew, strayRows } = resolveHolders(state, positions, date, { format: file.format });
   const withTotal = positions.filter((p) => p.reported_total !== null && p.reported_total !== undefined && p.shares > 0);
   const balanced = withTotal.filter((p) => p.shares === p.reported_total).length;
   const balance = { with_total: withTotal.length, balanced, rate: withTotal.length ? Math.round((balanced / withTotal.length) * 10000) / 10000 : null };
@@ -464,6 +474,7 @@ async function applyDay(db, state, file, parsed, opts) {
   return db.tx(async (q) => {
     // New holders first: everything else needs their ids.
     const newRows = [...creates.values()];
+    const createdToday = new Set();
     if (newRows.length) {
       for (let i = 0; i < newRows.length; i += 500) {
         const part = newRows.slice(i, i + 500);
@@ -479,6 +490,7 @@ async function applyDay(db, state, file, parsed, opts) {
           params,
         );
         for (const r of res.rows) {
+          createdToday.add(r.id);
           state.holders.set(r.holder_key, { id: r.id, name: r.display_name });
           state.names.set(r.id, r.display_name);
           state.keys.set(r.id, r.holder_key);
@@ -509,6 +521,18 @@ async function applyDay(db, state, file, parsed, opts) {
       if (culprit) {
         dropped.push({ ticker, holder: culprit.owner, shares: culprit.shares, pct: culprit.pct });
         merged.splice(merged.indexOf(culprit), 1);
+        // A holder created only for the dropped row would linger with no holdings.
+        if (createdToday.has(culprit.holder_id) && !merged.some((p) => p.holder_id === culprit.holder_id)) {
+          await q.query("delete from holders where id = $1", [culprit.holder_id]);
+          state.holders.delete(state.keys.get(culprit.holder_id));
+          state.names.delete(culprit.holder_id);
+          state.keys.delete(culprit.holder_id);
+          for (const [k, id] of state.aliases) {
+            if (id === culprit.holder_id) {
+              state.aliases.delete(k);
+            }
+          }
+        }
         whaleSum.set(ticker, sum - rise(culprit));
       }
     }

@@ -126,7 +126,7 @@ export async function render(el, args, params, ctx) {
   const stories = buildStories(events, data.flags, comp);
   const trades = events.filter((e) => isTrade(e.kind));
   const house = events.filter((e) => !isTrade(e.kind));
-  const count = (pred) => events.filter(pred).length;
+  const count = (pred) => new Set(events.filter(pred).map((e) => e.holder_id)).size; // whales, not moves
 
   // Watchlist strip.
   const w = watchlist();

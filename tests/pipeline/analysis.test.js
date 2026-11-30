@@ -137,3 +137,25 @@ test("fixPercentages recomputes a % that disagrees with shares / outstanding", (
   assert.strictEqual(fixPercentages(ok, new Map()).length, 0);
   assert.strictEqual(ok[0].pct, 10);
 });
+
+test("fixPercentages leaves a reverse split alone and needs two distinct holders to agree", () => {
+  const { fixPercentages } = require("../../pipeline/lib/analysis");
+  // 1:2 reverse split: shares halve, % unchanged; yesterday's estimates are 2x.
+  const split = [
+    { ticker: "ABCD", holder_id: 1, shares: 100, pct: 40, pct_change: 0 },
+    { ticker: "ABCD", holder_id: 2, shares: 50, pct: 20, pct_change: 0 },
+    { ticker: "ABCD", holder_id: 3, shares: 25, pct: 10, pct_change: 0 },
+  ];
+  const open = new Map([["1|ABCD", { shares: 200, pct: 40 }], ["2|ABCD", { shares: 100, pct: 20 }], ["3|ABCD", { shares: 50, pct: 10 }]]);
+  assert.strictEqual(fixPercentages(split, open).length, 0);
+  assert.deepStrictEqual(split.map((p) => p.pct), [40, 20, 10]);
+
+  // Two whales: B's wrong % on both days is one holder, not two agreeing ones.
+  const two = [
+    { ticker: "WXYZ", holder_id: 1, shares: 100, pct: 10, pct_change: 0 },
+    { ticker: "WXYZ", holder_id: 2, shares: 300, pct: 60, pct_change: 0 },
+  ];
+  const twoOpen = new Map([["1|WXYZ", { shares: 100, pct: 10 }], ["2|WXYZ", { shares: 300, pct: 60 }]]);
+  assert.strictEqual(fixPercentages(two, twoOpen).length, 0);
+  assert.strictEqual(two[0].pct, 10);
+});

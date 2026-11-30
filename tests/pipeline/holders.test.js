@@ -44,6 +44,11 @@ test("namesOverlap accepts spelling changes and abbreviations, not unrelated nam
   assert.ok(!H.namesOverlap("ALAMTRI RESOURCES INDONESIA", "ADARO ENERGY TBK, PT"));
   assert.ok(!H.namesOverlap("DRA HETTY SOETIKNO", "INTERNATIONAL FINANCE CORPORATION"));
   assert.ok(!H.namesOverlap("BANK SMBC INDONESIA", "BANK BTPN TBK."));
+  // Prefixes of common words are no evidence, in either argument order.
+  for (const [a, b] of [["PT INDO TAMBANGRAYA MEGAH", "BANK RAKYAT INDONESIA"], ["ASIAN PAINTS LTD", "ASIA PACIFIC RESOURCES"],
+    ["JAYAWIJAYA LESTARI", "JAYA REAL PROPERTY"]]) {
+    assert.ok(!H.namesOverlap(a, b) && !H.namesOverlap(b, a), `${a} / ${b}`);
+  }
 });
 
 test("accountKey ignores legal-form order and punctuation", () => {
@@ -128,15 +133,19 @@ test("a stray leaked-phrase row goes to the ticker's missing holder, never to th
   const state = stateWith({ holderName: "PT MNC ASIA HOLDING", account: "X" });
   state.holders.set("ADARO STRATEGIC INVESTMENTS", { id: 2, name: "ADARO STRATEGIC INVESTMENTS" });
   const stray = position("ADARO STRATEGIC INVESTMENTS", "X");
-  const r = resolveHolders(state, [stray], "2026-01-02");
+  const r = resolveHolders(state, [stray], "2026-01-02", { format: "pdf" });
   assert.strictEqual(r.resolved[0].holder_id, 1);
   assert.deepStrictEqual(r.resolved[0].owner_names, []);
   assert.strictEqual(r.links.length, 0);
 
-  const home = resolveHolders(state, [{ ...stray, ticker: "ADRO" }], "2026-01-02");
+  const home = resolveHolders(state, [{ ...stray, ticker: "ADRO" }], "2026-01-02", { format: "pdf" });
   assert.strictEqual(home.resolved[0].holder_id, 2);
 
-  const lost = resolveHolders(state, [{ ...stray, change: 5 }], "2026-01-02");
+  // XLSX names are clean: a real new holding outside the home tickers stays.
+  const xlsx = resolveHolders(state, [{ ...stray, change: 3000000000 }], "2026-01-02", { format: "xlsx" });
+  assert.strictEqual(xlsx.resolved[0].holder_id, 2);
+
+  const lost = resolveHolders(state, [{ ...stray, change: 5 }], "2026-01-02", { format: "pdf" });
   assert.strictEqual(lost.resolved.length, 0);
   assert.strictEqual(lost.strayRows[0].holder, null);
 });
