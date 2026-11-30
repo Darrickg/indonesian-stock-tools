@@ -69,6 +69,23 @@ function namesOverlap(a, b) {
   return shared.some((t) => !COMMON.has(t)) || new Set(shared).size >= 2;
 }
 
+// Text that the PDF layout leaks into neighbouring owner cells (seen on
+// hundreds of names: "HORMEL FOODS INTERNATIONAL CORPORATION PT BEYOND MEDIA",
+// "ADARO STRATEGIC INVESTMENTS TATANG SUTIRMAN"). Both are also real holders,
+// so the phrase is only removed when something readable remains.
+const LEAKED_PHRASES = ["BEYOND MEDIA", "ADARO STRATEGIC INVESTMENTS"];
+function stripLeakedText(key) {
+  let k = ` ${key} `;
+  for (const phrase of LEAKED_PHRASES) {
+    if (key === phrase) {
+      return key;
+    }
+    k = k.split(` ${phrase} `).join(" ");
+  }
+  const out = k.replace(/\s+/g, " ").trim();
+  return out && isReadableName(out) ? out : key;
+}
+
 // Custodian account label in comparable form ("PT. TRIMEGAH SEKURITAS
 // INDONESIA TBK" == "TRIMEGAH SEKURITAS INDONESIA TBK, PT").
 function accountKey(account) {
@@ -86,4 +103,4 @@ function bestName(spellings) {
   return readable[0].name;
 }
 
-module.exports = { accountKey, bestName, classifyHolder, isReadableName, namesOverlap };
+module.exports = { accountKey, bestName, classifyHolder, isReadableName, namesOverlap, stripLeakedText };

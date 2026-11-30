@@ -16,7 +16,7 @@ const parser = require("../../fivepercent-parser.js");
 const { extractBuffer } = require("../../fivepercent.js");
 const { insertMany } = require("./db");
 const { migrate } = require("./migrate");
-const { accountKey, bestName, classifyHolder, isReadableName, namesOverlap } = require("./holders");
+const { accountKey, bestName, classifyHolder, isReadableName, namesOverlap, stripLeakedText } = require("./holders");
 const A = require("./analysis");
 
 const MIN_POSITIONS = 1000;
@@ -207,6 +207,12 @@ function mergeByHolder(resolved) {
       merged.set(key, { ...p, accounts: [...p.accounts], owner_names: [...p.owner_names] });
       continue;
     }
+    // The same holding listed twice under two spellings: keep one copy.
+    const sig = (x) => x.accounts.map((a) => `${a.sekuritas}:${a.shares}`).sort().join("|");
+    if (p.shares === m.shares && sig(p) === sig(m)) {
+      m.owner_names.push(...p.owner_names.filter((n) => !m.owner_names.includes(n)));
+      continue;
+    }
     m.shares += p.shares;
     m.change = m.change === null || p.change === null ? null : m.change + p.change;
     m.pct = m.pct ?? p.pct;
@@ -222,7 +228,8 @@ function mergeByHolder(resolved) {
 // existing holder when the numbers prove continuity (their "before" shares
 // equal exactly one holder who is missing today in the same ticker);
 // otherwise a new holder is created.
-function resolveHolders(state, positions, date) {
+function resolveHolders(state, rawPositions, date) {
+  const positions = rawPositions.map((p) => ({ ...p, owner_key: stripLeakedText(p.owner_key) }));
   const resolved = [];
   const unknown = [];
   const present = new Set();
@@ -428,6 +435,35 @@ async function applyDay(db, state, file, parsed, opts) {
     const pctFixed = A.fixPercentages(merged, state.openPos);
     if (pctFixed.length) {
       checks.pct_fixed = { count: pctFixed.length, examples: pctFixed.slice(0, 10) };
+    }
+    // Whales can't own more than 100%. When one holding's rise today is what
+    // pushes a ticker past 100%, that row is a parse glitch (one PDF day gave
+    // "PT TIARA REALTY" 3.4bn HOTL shares): ignore it for the day, so a new
+    // holding is skipped and an existing one keeps yesterday's figures (grace
+    // period). Anything still over is logged.
+    const whaleSum = new Map();
+    for (const pos of merged) {
+      whaleSum.set(pos.ticker, (whaleSum.get(pos.ticker) || 0) + (pos.shares > 0 ? Number(pos.pct) || 0 : 0));
+    }
+    const dropped = [];
+    for (const [ticker, sum] of whaleSum) {
+      if (sum <= 100.5) continue;
+      const rise = (p) => (Number(p.pct) || 0) - Number((state.openPos.get(`${p.holder_id}|${ticker}`) || {}).pct || 0);
+      const culprit = merged.filter((p) => p.ticker === ticker && p.shares > 0 && rise(p) > 0)
+        .sort((a, c) => rise(c) - rise(a)).find((p) => sum - rise(p) <= 100.5);
+      if (culprit) {
+        dropped.push({ ticker, holder: culprit.owner, shares: culprit.shares, pct: culprit.pct });
+        merged.splice(merged.indexOf(culprit), 1);
+        whaleSum.set(ticker, sum - rise(culprit));
+      }
+    }
+    if (dropped.length) {
+      checks.dropped_over_100 = dropped;
+    }
+    const over = [...whaleSum].filter(([, s]) => s > 100.5).map(([ticker, s]) => ({ ticker, pct: Math.round(s * 100) / 100 }));
+    if (over.length) {
+      checks.over_100 = over.slice(0, 20);
+      checks.warnings.push(`whales add up to more than 100% in ${over.map((o) => o.ticker).join(", ")}`);
     }
 
     if (prevDay && parsed.prevDate === prevDay) {

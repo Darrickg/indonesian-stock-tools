@@ -100,3 +100,11 @@ test("overrides force or forbid a link", () => {
   const r2 = resolveHolders(forced, [position("DRA HETTY SOETIKNO", "PT BCA SEKURITAS")], "2026-01-02");
   assert.strictEqual(r2.resolved[0].holder_id, 1);
 });
+
+test("stripLeakedText removes PDF-leaked phrases but keeps the real holders", () => {
+  assert.strictEqual(H.stripLeakedText("HORMEL FOODS INTERNATIONAL CORPORATION BEYOND MEDIA"), "HORMEL FOODS INTERNATIONAL CORPORATION");
+  assert.strictEqual(H.stripLeakedText("ADARO STRATEGIC INVESTMENTS KEJAKSAAN REPUBLIK INDONESIA KEJAKSAAN"), "KEJAKSAAN REPUBLIK INDONESIA KEJAKSAAN");
+  assert.strictEqual(H.stripLeakedText("BEYOND MEDIA"), "BEYOND MEDIA");
+  assert.strictEqual(H.stripLeakedText("ADARO STRATEGIC INVESTMENTS"), "ADARO STRATEGIC INVESTMENTS");
+  assert.strictEqual(H.stripLeakedText("BEYOND MEDIA ADARO STRATEGIC INVESTMENTS"), "BEYOND MEDIA ADARO STRATEGIC INVESTMENTS");
+});
