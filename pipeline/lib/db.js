@@ -3,8 +3,30 @@
 // One small interface over node-postgres (Supabase) and PGlite (tests):
 //   db.query(sql, params) -> { rows }
 //   db.exec(sql)          -> multi-statement script, no params
-//   db.tx(async (q) => ...) -> runs in a transaction; q has query/exec
+//   db.tx(async (q) => ...) -> runs in a transaction; q has query/exec/tx
+//                              (q.tx nests as a savepoint)
 //   db.close()
+
+// Query handle inside a transaction. tx() on it is a savepoint, so code that
+// opens its own transaction also runs inside a bigger one (a whole ingest run).
+function inTx(handle, depth = 1) {
+  return {
+    query: (sql, params) => handle.query(sql, params),
+    exec: (sql) => handle.exec ? handle.exec(sql) : handle.query(sql),
+    async tx(fn) {
+      const name = `sp${depth}`;
+      await handle.query(`savepoint ${name}`);
+      try {
+        const result = await fn(inTx(handle, depth + 1));
+        await handle.query(`release savepoint ${name}`);
+        return result;
+      } catch (err) {
+        await handle.query(`rollback to savepoint ${name}`).catch(() => {});
+        throw err;
+      }
+    },
+  };
+}
 
 async function connectPg(connectionString) {
   const { Pool } = require("pg");
@@ -30,7 +52,7 @@ async function connectPg(connectionString) {
       const client = await pool.connect();
       try {
         await client.query("begin");
-        const result = await fn(wrap(client));
+        const result = await fn(inTx(client));
         await client.query("commit");
         return result;
       } catch (err) {
@@ -59,7 +81,7 @@ async function connectPglite() {
   return {
     kind: "pglite",
     ...wrap(db),
-    tx: (fn) => db.transaction((tx) => fn(wrap(tx))),
+    tx: (fn) => db.transaction((tx) => fn(inTx(tx))),
     close: () => db.close(),
   };
 }

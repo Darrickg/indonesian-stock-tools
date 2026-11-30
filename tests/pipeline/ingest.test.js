@@ -85,6 +85,28 @@ test("ingests November fixtures, is idempotent, and rebuilds when an earlier day
   await db.close();
 });
 
+test("a run that fails partway (here a rebuild) leaves the database as it was", { skip, timeout: 300000 }, async () => {
+  const { storage } = await buildFixtureArchive(NOV.slice(0, 4));
+  const db = await connect("pglite");
+  assert.strictEqual((await ingest({ db, storage, log: quiet })).days, 4);
+  const before = await snapshot(db);
+  const sources = (await db.query("select id, status, checks from source_files order by id")).rows;
+  // The archive drops the connection on the second file of the rebuild.
+  const failing = Object.create(storage);
+  let reads = 0;
+  failing.read = async (x) => {
+    reads += 1;
+    if (reads === 2) {
+      throw new Error("socket hang up");
+    }
+    return storage.read(x);
+  };
+  await assert.rejects(ingest({ db, storage: failing, log: quiet, from: "2026-11-20" }), /socket hang up/);
+  assert.deepStrictEqual(await snapshot(db), before);
+  assert.deepStrictEqual((await db.query("select id, status, checks from source_files order by id")).rows, sources);
+  await db.close();
+});
+
 test("a file that is not a 5% report is rejected, not ingested", { skip, timeout: 120000 }, async () => {
   const { storage, dir } = await buildFixtureArchive(NOV.slice(0, 1));
   const bogus = { release: "5pct-2026-12", name: "5pct-2026-12-01-99999.xlsx", dataset: "5pct", sha256: "f".repeat(64),

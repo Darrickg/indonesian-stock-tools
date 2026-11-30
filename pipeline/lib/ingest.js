@@ -894,8 +894,16 @@ async function parseFile(storage, file) {
   return extractBuffer(buffer, file.format);
 }
 
-async function ingest({ db, storage, log = console.log, from = null, maxDays = Infinity, minPositions = MIN_POSITIONS }) {
+// The whole run is one transaction: the site keeps showing the old data until
+// every day is in, then switches at once (a rebuild no longer shows a history
+// that stops in 2023 while it runs), and a run that fails leaves no trace.
+// Each day and the history reset are savepoints inside it.
+async function ingest({ db, log = console.log, ...opts }) {
   await migrate(db, log);
+  return db.tx((q) => ingestRun({ ...opts, db: q, log }));
+}
+
+async function ingestRun({ db, storage, log, from = null, maxDays = Infinity, minPositions = MIN_POSITIONS }) {
   const version = parserVersion();
   const added = await syncSources(db, storage);
   log(`archive sync: ${added} new 5% files`);
