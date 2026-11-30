@@ -28,9 +28,8 @@ jobs:
       - name: Collect site files
         run: |
           mkdir _site
-          cp index.html styles.css app.js parser-worker.js \
-             fivepercent-parser.js fivepercent-xlsx.js pdf.worker.min.js _site/
-          cp -r tracker _site/
+          cp index.html app.css _site/
+          cp -r app tracker _site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

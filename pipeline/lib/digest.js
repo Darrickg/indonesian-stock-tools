@@ -3,9 +3,9 @@
 // Daily digest: a short text summary of one report day for Telegram (or any
 // chat). Built from the database, in Indonesian or English.
 
-const { flagText } = require("../../tracker/flag-text.js");
+const { flagText } = require("../../app/flag-text.js");
 
-const SITE = process.env.TRACKER_URL || "https://darrickg.github.io/indonesian-stock-tools/tracker/";
+const SITE = process.env.TRACKER_URL || "https://darrickg.github.io/indonesian-stock-tools/";
 
 const TEXT = {
   id: {
