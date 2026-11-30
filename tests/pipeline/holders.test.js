@@ -165,7 +165,7 @@ test("split rows: made-up names on one holder's accounts adding up to what it is
 
   // The holder still present with part of its shares (PZZA 31 Mar 2026).
   const part = resolveHolders(stateWith({ holderName: "SRIBOGA RATURAYA", account: acct }),
-    [row("Sriboga Raturaya, PT", 2000000000), row("JPMCB NA AIF CLT RE-THE SCOTTISH ORIENTAL", 1000000000)], "2026-01-02", { format: "pdf" });
+    [row("Sriboga Raturaya, PT", 2000000000), row("ADARO STRATEGIC INVESTMENTS JPMCB NA AIF CLT RE-THE SCOTTISH ORIENTAL", 1000000000)], "2026-01-02", { format: "pdf" });
   assert.deepStrictEqual(part.resolved.map((p) => p.holder_id), [1, 1]);
 
   // A real newcomer shows a change (it bought): left alone, as is anything
@@ -175,4 +175,8 @@ test("split rows: made-up names on one holder's accounts adding up to what it is
   assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), row("NEW BUYER LTD", 999999999)]).pendingNew.length, 1);
   assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), { ...row("NEW BUYER LTD", 1000000000), accounts: [{ sekuritas: "PT BCA SEKURITAS", shares: 1000000000 }] }]).pendingNew.length, 1);
   assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), row("NEW BUYER LTD", 1000000000)], { format: "xlsx" }).pendingNew.length, 1);
+  // A separate holder at the same custodian whose name has nothing to do with
+  // this one stays separate even when the numbers fit (GIC on ARTO, Jan 2024).
+  assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), row("GOVERNMENT OF SINGAPORE", 1000000000)]).pendingNew.length, 1);
+  assert.strictEqual(keep([row("Sriboga Raturaya, PT", 2000000000), row("JPMCB NA AIF CLT RE-THE SCOTTISH ORIENTAL", 1000000000)]).pendingNew.length, 1);
 });

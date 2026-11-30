@@ -16,7 +16,7 @@ const parser = require("../../fivepercent-parser.js");
 const { extractBuffer } = require("../../fivepercent.js");
 const { insertMany } = require("./db");
 const { migrate } = require("./migrate");
-const { accountKey, bestName, classifyHolder, isReadableName, namesOverlap, strayLeakedRow, stripLeakedText } = require("./holders");
+const { accountKey, bestName, classifyHolder, hasLeakedText, isReadableName, namesOverlap, strayLeakedRow, stripLeakedText } = require("./holders");
 const A = require("./analysis");
 
 const MIN_POSITIONS = 1000;
@@ -239,6 +239,7 @@ function mergeByHolder(resolved) {
 // equal exactly one holder who is missing today in the same ticker);
 // otherwise a new holder is created.
 function resolveHolders(state, rawPositions, date, { format } = {}) {
+  const leakedNames = new Set(rawPositions.filter((p) => hasLeakedText(p.owner_key)).map((p) => stripLeakedText(p.owner_key)));
   const positions = rawPositions.map((p) => ({ ...p, owner_key: stripLeakedText(p.owner_key) }));
   const resolved = [];
   const unknown = [];
@@ -400,7 +401,13 @@ function resolveHolders(state, rawPositions, date, { format } = {}) {
   // change), use only custodian accounts the holder has there, and their
   // shares add up exactly to what the holder is missing today; exactly one
   // holder and one set of rows must fit. No alias or name is stored.
+  // Each name must also point at the holder: a shared word, leaked PDF text,
+  // or a truncated fragment. Without that, a separate holder that yesterday's
+  // PDF folded into this one (GIC under Wealth Track on ARTO, MGI under
+  // Mahkota on MGRO) would be rejoined every day after.
   function rejoinSplitRows() {
+    const pointsAt = (p, holderId) => !isReadableName(p.owner_key) || leakedNames.has(p.owner_key)
+      || namesOverlap(p.owner_key, state.keys.get(holderId) || "") || namesOverlap(p.owner_key, state.names.get(holderId) || "");
     const out = [];
     const today = new Map();
     for (const r of resolved) {
@@ -429,7 +436,7 @@ function resolveHolders(state, rawPositions, date, { format } = {}) {
         if (missing <= 0 || !theirs) {
           continue;
         }
-        const usable = idxs.filter((i) => allowed(pendingNew[i], holderId)
+        const usable = idxs.filter((i) => allowed(pendingNew[i], holderId) && pointsAt(pendingNew[i], holderId)
           && pendingNew[i].accounts.every((a) => theirs.has(accountKey(a.sekuritas))));
         for (let mask = 1; mask < 1 << usable.length; mask += 1) {
           const rows = usable.filter((_, j) => (mask >> j) & 1);

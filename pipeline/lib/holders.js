@@ -96,6 +96,11 @@ const LEAKED_PHRASES = Object.keys(LEAKED_HOME);
 function strayLeakedRow(key, ticker) {
   return Object.prototype.hasOwnProperty.call(LEAKED_HOME, key) && !LEAKED_HOME[key].includes(ticker);
 }
+// True when a PDF-leaked phrase appears in the name as whole words.
+function hasLeakedText(key) {
+  const k = ` ${key} `;
+  return LEAKED_PHRASES.some((phrase) => k.includes(` ${phrase} `));
+}
 function stripLeakedText(key) {
   let k = ` ${key} `;
   for (const phrase of LEAKED_PHRASES) {
@@ -125,4 +130,4 @@ function bestName(spellings) {
   return readable[0].name;
 }
 
-module.exports = { accountKey, bestName, classifyHolder, isReadableName, namesOverlap, strayLeakedRow, stripLeakedText };
+module.exports = { accountKey, bestName, classifyHolder, hasLeakedText, isReadableName, namesOverlap, strayLeakedRow, stripLeakedText };
