@@ -31,6 +31,78 @@ function impliedOutstanding(shares, pct) {
   return shares > 0 && pct > 0 ? Math.round(shares / (pct / 100)) : null;
 }
 
+// Some PDF days give a holder another row's percentage (e.g. 40.47% on a
+// 7.6% stake) while the share count is right. Share counts are what the
+// report adds up, so a percentage that disagrees with shares / outstanding is
+// recomputed from the shares. Outstanding shares come from the ticker's other
+// holders today and on the previous day; at least two must agree (within 3%),
+// otherwise nothing is changed. Mutates positions; returns the corrections.
+const PCT_TOLERANCE = { points: 0.3, relative: 0.1 };
+function fixPercentages(positions, openPos) {
+  // One estimate of the ticker's outstanding shares per other holder: from
+  // today's row, else from yesterday's open position.
+  const today = new Map(); // ticker -> Map(holder -> outstanding)
+  const before = new Map();
+  const add = (m, ticker, holder, shares, pct) => {
+    if (shares > 0 && pct > 0.5) {
+      if (!m.has(ticker)) {
+        m.set(ticker, new Map());
+      }
+      m.get(ticker).set(String(holder), (shares * 100) / pct);
+    }
+  };
+  for (const p of positions) {
+    add(today, p.ticker, p.holder_id, p.shares, Number(p.pct));
+  }
+  for (const [key, open] of openPos) {
+    const [holder, ticker] = key.split("|");
+    add(before, ticker, holder, Number(open.shares), Number(open.pct));
+  }
+  // The median of the pool, if at least two holders agree with it.
+  const agreed = (values) => {
+    if (values.length < 2) {
+      return null;
+    }
+    const sorted = [...values].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    return sorted.filter((v) => Math.abs(v - median) / median <= 0.03).length >= 2 ? median : null;
+  };
+  const fixed = [];
+  for (const p of positions) {
+    if (!(p.shares > 0) || !(p.pct > 0)) {
+      continue;
+    }
+    const own = String(p.holder_id);
+    const todays = today.get(p.ticker) || new Map();
+    const others = [...todays].filter(([h]) => h !== own);
+    let median = agreed(others.map(([, v]) => v));
+    if (median === null) {
+      // Too few holders today: add yesterday's figures for this holder and for
+      // holders missing today, unless the share count moved today (another
+      // holder listed both days gives two different estimates: split, rights
+      // issue). With two whales this is how a glitched % is caught: the other
+      // whale today and this one yesterday agree on the share count.
+      const yesterday = before.get(p.ticker) || new Map();
+      const moved = others.some(([h, v]) => yesterday.has(h) && Math.abs(yesterday.get(h) - v) / v > 0.03);
+      if (!moved) {
+        const earlier = [...yesterday].filter(([h]) => h === own || !todays.has(h)).map(([, v]) => v);
+        median = agreed([...others.map(([, v]) => v), ...earlier]);
+      }
+    }
+    if (median === null) {
+      continue;
+    }
+    const implied = (p.shares * 100) / median;
+    if (implied > 100 || Math.abs(p.pct - implied) <= Math.max(PCT_TOLERANCE.points, PCT_TOLERANCE.relative * implied)) {
+      continue;
+    }
+    fixed.push({ ticker: p.ticker, holder_id: p.holder_id, reported: p.pct, fixed: Math.round(implied * 100) / 100 });
+    p.pct = Math.round(implied * 100) / 100;
+    p.pct_change = null; // the reported change is from the same wrong row
+  }
+  return fixed;
+}
+
 // One event per (holder, ticker) per day, or none when nothing happened.
 //   pos:  merged position { holder_id, ticker, shares, change, pct, pct_change, accounts[] }
 //   open: currently open interval for that holder/ticker or undefined
@@ -272,4 +344,4 @@ function computeFlags(ctx) {
   return flags;
 }
 
-module.exports = { RULES, addDays, advanceStreak, computeFlags, isStreakMilestone, markCorporateActions, direction, eventFor, impliedOutstanding, round4, vanishedEvent };
+module.exports = { RULES, addDays, advanceStreak, computeFlags, fixPercentages, isStreakMilestone, markCorporateActions, direction, eventFor, impliedOutstanding, round4, vanishedEvent };

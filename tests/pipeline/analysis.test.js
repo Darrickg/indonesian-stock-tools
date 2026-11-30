@@ -118,3 +118,56 @@ test("share jumps with an unchanged % are corporate actions, not trades", () => 
   // Adjust events never become big moves or streaks.
   assert.ok(!flagsFor([evs[0]]).some((f) => f.rule === "big_move" || f.rule.endsWith("_streak")));
 });
+
+test("fixPercentages recomputes a % that disagrees with shares / outstanding", () => {
+  const { fixPercentages } = require("../../pipeline/lib/analysis");
+  // MDKA-like: outstanding ~24.46bn; a 1.85bn stake reported as 40.47%.
+  const positions = [
+    { ticker: "MDKA", holder_id: 1, shares: 1849197014, pct: 40.47, pct_change: 0 },
+    { ticker: "MDKA", holder_id: 2, shares: 4643990976, pct: 18.99, pct_change: 0 },
+    { ticker: "MDKA", holder_id: 3, shares: 1552000000, pct: 6.35, pct_change: 0 },
+  ];
+  const open = new Map([["2|MDKA", { shares: 4643990976, pct: 18.99 }], ["3|MDKA", { shares: 1552000000, pct: 6.35 }]]);
+  const fixed = fixPercentages(positions, open);
+  assert.strictEqual(fixed.length, 1);
+  assert.ok(Math.abs(positions[0].pct - 7.56) < 0.02, positions[0].pct);
+  assert.strictEqual(positions[0].pct_change, null);
+  // Consistent figures and lone holders are left alone.
+  const ok = [{ ticker: "ABCD", holder_id: 1, shares: 100, pct: 10, pct_change: 1 }];
+  assert.strictEqual(fixPercentages(ok, new Map()).length, 0);
+  assert.strictEqual(ok[0].pct, 10);
+});
+
+test("fixPercentages leaves a reverse split alone and needs two distinct holders to agree", () => {
+  const { fixPercentages } = require("../../pipeline/lib/analysis");
+  // 1:2 reverse split: shares halve, % unchanged; yesterday's estimates are 2x.
+  const split = [
+    { ticker: "ABCD", holder_id: 1, shares: 100, pct: 40, pct_change: 0 },
+    { ticker: "ABCD", holder_id: 2, shares: 50, pct: 20, pct_change: 0 },
+    { ticker: "ABCD", holder_id: 3, shares: 25, pct: 10, pct_change: 0 },
+  ];
+  const open = new Map([["1|ABCD", { shares: 200, pct: 40 }], ["2|ABCD", { shares: 100, pct: 20 }], ["3|ABCD", { shares: 50, pct: 10 }]]);
+  assert.strictEqual(fixPercentages(split, open).length, 0);
+  assert.deepStrictEqual(split.map((p) => p.pct), [40, 20, 10]);
+
+  // Two whales: B's wrong % on both days is one holder, not two agreeing ones.
+  const two = [
+    { ticker: "WXYZ", holder_id: 1, shares: 100, pct: 10, pct_change: 0 },
+    { ticker: "WXYZ", holder_id: 2, shares: 300, pct: 60, pct_change: 0 },
+  ];
+  const twoOpen = new Map([["1|WXYZ", { shares: 100, pct: 10 }], ["2|WXYZ", { shares: 300, pct: 60 }]]);
+  assert.strictEqual(fixPercentages(two, twoOpen).length, 0);
+  assert.strictEqual(two[0].pct, 10);
+
+  // Two whales, one glitched today (BPFI: Batavia given another row's 40.47%):
+  // the other whale today and this one yesterday agree, so it is corrected.
+  const glitch = [
+    { ticker: "BPFI", holder_id: 1, shares: 2259723668, pct: 84.51, pct_change: 0 },
+    { ticker: "BPFI", holder_id: 2, shares: 325618044, pct: 40.47, pct_change: 0 },
+  ];
+  const glitchOpen = new Map([["1|BPFI", { shares: 2259723668, pct: 84.51 }], ["2|BPFI", { shares: 325618044, pct: 12.18 }]]);
+  const fixed = fixPercentages(glitch, glitchOpen);
+  assert.strictEqual(fixed.length, 1);
+  assert.ok(Math.abs(glitch[1].pct - 12.18) < 0.02, glitch[1].pct);
+  assert.strictEqual(glitch[0].pct, 84.51);
+});
