@@ -1,4 +1,4 @@
-// IDX Whale Tracker: hash router and page shell. Pages live in app/pages/ and
+// Intipaus: hash router and page shell. Pages live in app/pages/ and
 // export render(el, args, params, ctx); each reads the Supabase api_* functions.
 import { t, getLang, setLang } from "./i18n.js";
 import { meta } from "./api.js";
@@ -15,6 +15,7 @@ const PAGES = {
   stock: () => import("./pages/stock.js"),
   whale: () => import("./pages/whale.js"),
   search: () => import("./pages/search.js"),
+  reader: () => import("./pages/reader.js"),
 };
 // Old v1 links keep working.
 const ALIASES = { ticker: "stock", holder: "whale", day: "today", flags: "explore", movers: "explore", feed: "today" };
@@ -26,7 +27,7 @@ function applyStatic() {
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   document.querySelectorAll("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
   document.querySelectorAll(".lang-btn").forEach((b) => b.classList.toggle("active", b.dataset.lang === getLang()));
-  document.title = t("title");
+  document.title = t("docTitle");
 }
 
 let current = 0;
