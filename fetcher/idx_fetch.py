@@ -6,9 +6,13 @@ Sources
   * Announcement search "pemegang saham di atas 5%": older 5% PDFs
     (Dec 2023 -> Jun 2026), one or more attachments per announcement.
 
-idx.co.id sits behind Cloudflare. Only curl_cffi's Safari profiles pass, and
-only from a residential IP (the self-hosted runner on Darrick's machine), so
-every request goes through a session that falls back across profiles.
+idx.co.id sits behind Cloudflare, which lets through only some curl_cffi
+browser profiles (and only from a residential IP, the self-hosted runner on
+Darrick's machine), so every request goes through a session that falls back
+across profiles. The profiles are pinned versions, not curl_cffi's moving
+`safari`/`chrome` aliases: in Dec 2026 the aliases moved to Safari 26+, which
+Cloudflare challenges, while Chrome 150+ and Safari 15.5-18.4 still passed.
+Override the list with IDX_PROFILES="chrome152,safari184" when that changes.
 
 usage:
   idx_fetch.py list   --out sources.json [--search-pages N]
@@ -35,7 +39,22 @@ PAGE = f"{BASE}/id/perusahaan-tercatat/data-kepemilikan-saham/"
 SEARCH = f"{BASE}/primary/NewsAnnouncement/GetAllAnnouncement"
 SEARCH_KEYWORDS = "pemegang saham di atas 5%"
 KSEI_5PCT_TITLE = re.compile(r"^pemegang saham di atas 5% \(ksei\)", re.I)
-PROFILES = ["safari", "safari_ios"]
+DEFAULT_PROFILES = ["chrome152", "safari184", "chrome151", "safari180", "safari184_ios", "firefox153"]
+
+
+def pick_profiles():
+    """Wanted profiles that this curl_cffi version knows, in order."""
+    from curl_cffi.requests import BrowserType
+
+    known = {b.value for b in BrowserType}
+    wanted = [p.strip() for p in os.environ.get("IDX_PROFILES", "").split(",") if p.strip()] or DEFAULT_PROFILES
+    missing = [p for p in wanted if p not in known]
+    if missing:
+        print(f"curl_cffi has no profile {', '.join(missing)}; skipping", file=sys.stderr, flush=True)
+    return [p for p in wanted if p in known]
+
+
+PROFILES = pick_profiles()
 REQUEST_PAUSE = 2.5
 # Rows of the page's server-rendered table. Nuxt minifies repeated values into
 # variables, so Description/ListingDate are not always quoted strings.
