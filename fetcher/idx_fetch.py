@@ -39,7 +39,7 @@ PAGE = f"{BASE}/id/perusahaan-tercatat/data-kepemilikan-saham/"
 SEARCH = f"{BASE}/primary/NewsAnnouncement/GetAllAnnouncement"
 SEARCH_KEYWORDS = "pemegang saham di atas 5%"
 KSEI_5PCT_TITLE = re.compile(r"^pemegang saham di atas 5% \(ksei\)", re.I)
-DEFAULT_PROFILES = ["chrome152", "safari184", "chrome151", "safari180", "safari184_ios", "firefox153"]
+DEFAULT_PROFILES = ["safari184", "chrome151", "safari180", "chrome152", "safari184_ios", "firefox153"]
 
 
 def pick_profiles():
