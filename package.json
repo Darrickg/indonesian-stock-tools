@@ -5,7 +5,7 @@
   "main": "pipeline/run.js",
   "scripts": {
     "check": "node --check fivepercent-parser.js && node --check fivepercent-xlsx.js && node --check fivepercent.js && node --check pipeline/run.js && node --check pipeline/archive.js && node --check pipeline/report-issue.js && node --check app/flag-text.js && node scripts/check-modules.js",
-    "test": "npm run check && node tests/fivepercent-regression.test.js && node --test tests/pipeline/"
+    "test": "npm run check && node tests/fivepercent-regression.test.js && node --test tests/pipeline/*.test.js"
   },
   "keywords": [],
   "author": "",
