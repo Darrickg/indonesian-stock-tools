@@ -103,6 +103,10 @@ async function status() {
   } catch (_) { /* the page shows its own error */ }
 }
 
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => {
+  route();
+  // Umami only counts the first page load by itself; count each tab and page change too.
+  window.umami?.track((p) => ({ ...p, url: location.pathname + location.hash }));
+});
 applyStatic();
 status().then(route);
