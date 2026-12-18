@@ -78,9 +78,13 @@ function moveRow(e, { showTicker = false } = {}) {
     <span class="num muted">${e.kind === "exit" ? esc(t("leftList")) : `→ ${esc(fmtPct(e.pct_after))}`}</span></li>`;
 }
 
+// Which way a story went, for its left bar. Tiny nets count as mixed.
+const dirClass = (net) => (net > 0.005 ? "dir-buy" : net < -0.005 ? "dir-sell" : "dir-mixed");
+
 function storyCard(s) {
   if (s.type === "whale") {
-    return `<article class="story whale-story">
+    const net = s.moves.reduce((sum, e) => sum + (e.pts || 0), 0);
+    return `<article class="story whale-story ${dirClass(net)}">
       <header><span class="story-kicker">${esc(t("rule_spree"))}</span>${starButton("whale", s.holder_id, s.holder_name)}</header>
       <h3>${whaleLink(s.holder_id, s.holder_name)}</h3>
       <p class="headline">${esc(t("st_whale", s.holder_name, new Set(s.moves.map((e) => e.ticker)).size))}</p>
@@ -89,9 +93,9 @@ function storyCard(s) {
   const head = s.moves.length === 1 ? headline(s.moves[0], s.moves[0].pts) : t("st_multi", s.ticker, s.moves.length, fmtPts(s.net));
   const badges = [
     s.control ? `<span class="badge control">${esc(t("st_control"))}</span>` : "",
-    ...s.flags.filter((f) => f.rule !== "big_move" || s.moves.length > 1).slice(0, 4).map((f) => `<span class="badge sev-${esc(f.severity)}">${esc(ruleName(f.rule))}${f.detail && f.detail.length ? ` · ${f.detail.length}` : ""}</span>`),
+    ...s.flags.filter((f) => f.rule !== "big_move" || s.moves.length > 1).slice(0, 4).map((f) => `<span class="badge sev-${esc(f.severity)}">${esc(ruleName(f.rule))}${f.detail && f.detail.length ? ` (${f.detail.length})` : ""}</span>`),
   ].join("");
-  return `<article class="story">
+  return `<article class="story ${dirClass(s.net)}">
     <header><span class="story-ticker">${stockLink(s.ticker)}</span><span class="story-company">${esc(tickerName(s.ticker))}</span>${starButton("stock", s.ticker)}</header>
     <p class="headline">${esc(head)}</p>
     <ul class="moves">${s.moves.slice(0, 6).map((e) => moveRow(e)).join("")}${s.moves.length > 6 ? `<li class="muted">+${s.moves.length - 6}</li>` : ""}</ul>
@@ -135,35 +139,37 @@ export async function render(el, args, params, ctx) {
 
   const dayLink = (d) => (d === m.latest ? "#/" : `#/day/${d}`);
   const quality = day.balance_rate !== null && day.balance_rate !== undefined
-    ? `<span class="quality ${day.balance_rate >= 0.98 ? "good" : "fair"}" data-tip="${esc(t("qualityHelp"))}">${esc(t("quality"))} ${(day.balance_rate * 100).toFixed(1)}% · ${esc(String(day.source_format || "").toUpperCase())}</span>` : "";
+    ? `<span class="quality${day.balance_rate < 0.98 ? " fair" : ""}" tabindex="0" data-tip="${esc(t("qualityHelp"))}">${esc(t("quality"))}: ${esc(fmtPct(day.balance_rate * 100, day.balance_rate >= 0.9995 ? 0 : 1))}</span>` : "";
+  const metaBits = [
+    day.prev_date ? esc(t("comparedWith", fmtDate(day.prev_date))) : "",
+    day.published_at ? esc(t("published", fmtAgo(day.published_at))) : "",
+  ].filter(Boolean);
+  const metaText = metaBits.length ? `${metaBits.join(", ").replace(/^./, (c) => c.toUpperCase())}.` : "";
+  const bold = (n, cls = "") => `<b${cls && n ? ` class="${cls}"` : ""}>${esc(fmtInt(n))}</b>`;
+  const daySum = t("daySum", count((e) => e.kind === "buy" || e.kind === "new"), count((e) => e.kind === "sell" || e.kind === "exit"),
+    count((e) => e.kind === "new"), count((e) => e.kind === "exit"), bold);
 
   el.innerHTML = `
     <div class="day-head">
       <div class="day-title">
-        <span class="eyebrow">${esc(t("reportFor"))}</span>
-        <h1>${esc(fmtDate(day.report_date, { weekday: true }))}</h1>
-        <p class="muted day-meta">${day.prev_date ? esc(t("comparedWith", fmtDate(day.prev_date))) : ""}
-          ${day.published_at ? ` · ${esc(t("published", fmtAgo(day.published_at)))}` : ""}
-          ${day.source_url ? ` · <a href="${esc(day.source_url)}" rel="noopener" target="_blank">${esc(t("sourceFile"))} ↗</a>` : ""} ${quality}</p>
+        <h1>${esc(fmtDate(day.report_date, { weekday: "long", month: "long" }))}</h1>
+        <p class="day-meta">${metaText}
+          ${day.source_url ? `<a href="${esc(day.source_url)}" rel="noopener" target="_blank">${esc(t("sourceOriginal"))}</a>.` : ""} ${quality}</p>
       </div>
       <div class="day-nav">
-        <a class="btn${day.prev_day ? "" : " disabled"}" ${day.prev_day ? `href="${dayLink(day.prev_day)}"` : 'aria-disabled="true"'} aria-label="${esc(t("prevDay"))}">←</a>
+        <a class="btn${day.prev_day ? "" : " disabled"}" ${day.prev_day ? `href="${dayLink(day.prev_day)}"` : 'aria-disabled="true"'} aria-label="${esc(t("prevDay"))}" title="${esc(t("prevDay"))}">←</a>
         <input type="date" id="day-pick" aria-label="${esc(t("pickDay"))}" value="${esc(day.report_date)}" min="${esc(m.dates[0])}" max="${esc(m.latest)}">
-        <a class="btn${day.next_day ? "" : " disabled"}" ${day.next_day ? `href="${dayLink(day.next_day)}"` : 'aria-disabled="true"'} aria-label="${esc(t("nextDay"))}">→</a>
+        <a class="btn${day.next_day ? "" : " disabled"}" ${day.next_day ? `href="${dayLink(day.next_day)}"` : 'aria-disabled="true"'} aria-label="${esc(t("nextDay"))}" title="${esc(t("nextDay"))}">→</a>
       </div>
     </div>
-    <div class="kpis">
-      ${[["kpiBuying", count((e) => e.kind === "buy" || e.kind === "new"), "pos"], ["kpiSelling", count((e) => e.kind === "sell" || e.kind === "exit"), "neg"],
-         ["kpiNew", count((e) => e.kind === "new"), ""], ["kpiExit", count((e) => e.kind === "exit"), ""], ["kpiHousekeeping", house.length, "muted"]]
-        .map(([k, v, cls]) => `<div class="kpi"><div class="kpi-label">${esc(t(k))}</div><div class="kpi-value ${cls}">${fmtInt(v)}</div></div>`).join("")}
-    </div>
+    <p class="day-sum">${daySum}</p>
     ${watched ? section(t("watchToday"), watched.length ? `<ul class="moves watch-moves">${watched.map((e) => `<li>${stockLink(e.ticker)} ${whaleLink(e.holder_id, e.holder_name)} ${evTag(e.kind)}
       <span class="num ${signClass(eventPts(e))}">${esc(fmtPts(eventPts(e)))}</span></li>`).join("")}</ul>` : `<p class="muted">${esc(t("watchNothing"))}</p>`, { cls: "watch-card" }) : ""}
     <div class="today-grid">
       <div class="today-main">
         ${section(t("storiesTitle"), stories.length ? `<div class="stories">${stories.slice(0, STORY_LIMIT).map(storyCard).join("")}</div>
           ${stories.length > STORY_LIMIT ? `<details class="more"><summary>${esc(t("showAll", stories.length))}</summary><div class="stories">${stories.slice(STORY_LIMIT).map(storyCard).join("")}</div></details>` : ""}` : emptyBox(),
-          { help: t("storiesHelp"), count: stories.length })}
+          { help: t("storiesHelp"), count: stories.length, cls: "plain" })}
       </div>
       <aside class="today-side">
         ${section(t("todayMapTitle"), '<div id="treemap" class="chart"></div>', { help: t("todayMapHelp") })}

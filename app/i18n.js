@@ -2,7 +2,7 @@
 const STRINGS = {
   en: {
     title: "Intipaus",
-    docTitle: "Intipaus · IDX 5% whale tracker",
+    docTitle: "Intipaus: daily changes in IDX 5% shareholders",
     tagline: "Who owns Indonesia's listed companies, and who is buying or selling, every trading day.",
     navToday: "Today", navMap: "Map", navExplore: "Explore", navWatch: "Watchlist", navReader: "Reader",
     readerTitle: "Read a 5% file",
@@ -52,10 +52,20 @@ const STRINGS = {
     rule_spree: "Whale spree",
     // today
     reportFor: "Report for", prevDay: "Previous report", nextDay: "Next report", pickDay: "Pick a report day",
-    comparedWith: (d) => `compared with ${d}`, published: (d) => `published ${d}`, sourceFile: "IDX file",
+    comparedWith: (d) => `Compared with ${d}`, published: (d) => `published ${d}`, sourceFile: "IDX file", sourceOriginal: "Original IDX file",
     quality: "Data check", qualityHelp: "Share of holders whose accounts add up to the combined total printed in the report (typically 98.5–100%). Lower values mean some holdings that day may be attributed imperfectly.",
+    // The day in one sentence. w(n, cls) wraps a count in HTML; counts are plain numbers.
+    daySum: (nb, ns, nn, nx, w) => {
+      const [b, s, n, x] = [w(nb, "pos"), w(ns, "neg"), w(nn), w(nx)];
+      if (!nb && !ns) return "No whale bought or sold in this report.";
+      let out = `${b} ${nb === 1 ? "whale" : "whales"} bought and ${s} sold.`;
+      if (nn && nx) out += ` ${n} joined the 5% list and ${x} left it.`;
+      else if (nn) out += ` ${n} joined the 5% list.`;
+      else if (nx) out += ` ${x} left the 5% list.`;
+      return out;
+    },
     kpiBuying: "Whales buying", kpiSelling: "Whales selling", kpiNew: "New whales", kpiExit: "Exits", kpiHousekeeping: "Housekeeping",
-    storiesTitle: "Today's stories", storiesHelp: "Changes grouped by stock and by whale, biggest first.",
+    storiesTitle: "Who moved", storiesHelp: "Changes grouped by stock and by whale, biggest first.",
     housekeepingTitle: "Housekeeping", housekeepingHelp: "Custody moves between accounts and share-count adjustments from corporate actions. Ownership did not really change.",
     todayMapTitle: "Where whales moved", todayMapHelp: "Each tile is a stock with whale activity. Size = percentage points of the company that changed hands; colour = net buying (blue) or selling (red).",
     allChanges: "All changes", exportCsv: "Download CSV", holderKind: "Holder type", allKinds: "All types", all: "All",
@@ -127,7 +137,7 @@ const STRINGS = {
   },
   id: {
     title: "Intipaus",
-    docTitle: "Intipaus · pelacak paus 5% BEI",
+    docTitle: "Intipaus: pergerakan pemegang saham di atas 5% BEI",
     tagline: "Siapa pemilik emiten di BEI, dan siapa yang membeli atau menjual, setiap hari bursa.",
     navToday: "Hari ini", navMap: "Peta", navExplore: "Jelajah", navWatch: "Pantauan", navReader: "Baca file",
     readerTitle: "Baca file 5%",
@@ -175,10 +185,19 @@ const STRINGS = {
     rule_big_move: "Gerakan besar", rule_shuffle: "Pindah kustodian", rule_crowd_buy: "Beli bersama", rule_crowd_sell: "Jual bersama",
     rule_spree: "Aksi beruntun paus",
     reportFor: "Laporan", prevDay: "Laporan sebelumnya", nextDay: "Laporan berikutnya", pickDay: "Pilih hari laporan",
-    comparedWith: (d) => `dibanding ${d}`, published: (d) => `terbit ${d}`, sourceFile: "File IDX",
+    comparedWith: (d) => `Dibanding ${d}`, published: (d) => `terbit ${d}`, sourceFile: "File IDX", sourceOriginal: "File asli dari IDX",
     quality: "Cek data", qualityHelp: "Persentase pemegang yang total rekeningnya sama dengan saham gabungan di laporan (umumnya 98,5–100%). Nilai lebih rendah berarti sebagian kepemilikan hari itu mungkin tidak tercatat sempurna.",
+    daySum: (nb, ns, nn, nx, w) => {
+      const [b, s, n, x] = [w(nb, "pos"), w(ns, "neg"), w(nn), w(nx)];
+      if (!nb && !ns) return "Tidak ada paus yang beli atau jual di laporan ini.";
+      let out = `${b} paus beli, ${s} paus jual.`;
+      if (nn && nx) out += ` ${n} baru masuk daftar 5% dan ${x} keluar.`;
+      else if (nn) out += ` ${n} baru masuk daftar 5%.`;
+      else if (nx) out += ` ${x} keluar dari daftar 5%.`;
+      return out;
+    },
     kpiBuying: "Paus membeli", kpiSelling: "Paus menjual", kpiNew: "Paus baru", kpiExit: "Keluar", kpiHousekeeping: "Administratif",
-    storiesTitle: "Cerita hari ini", storiesHelp: "Perubahan dikelompokkan per saham dan per paus, yang terbesar lebih dulu.",
+    storiesTitle: "Siapa yang bergerak", storiesHelp: "Perubahan dikelompokkan per saham dan per paus, yang terbesar lebih dulu.",
     housekeepingTitle: "Administratif", housekeepingHelp: "Perpindahan antar rekening kustodian dan penyesuaian jumlah saham karena aksi korporasi. Kepemilikan tidak benar-benar berubah.",
     todayMapTitle: "Ke mana paus bergerak", todayMapHelp: "Setiap kotak adalah saham dengan aktivitas paus. Ukuran = poin persen perusahaan yang berpindah tangan; warna = beli bersih (biru) atau jual bersih (merah).",
     allChanges: "Semua perubahan", exportCsv: "Unduh CSV", holderKind: "Jenis pemegang", allKinds: "Semua jenis", all: "Semua",
