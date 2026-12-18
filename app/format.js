@@ -18,7 +18,8 @@ export function fmtCompact(n) {
 export function fmtDate(d, opts = {}) {
   if (!d) return "–";
   const dt = new Date(`${String(d).slice(0, 10)}T00:00:00Z`);
-  return dt.toLocaleDateString(locale(), { day: "numeric", month: "short", year: opts.short ? undefined : "numeric", timeZone: "UTC", ...(opts.weekday ? { weekday: "short" } : {}) });
+  return dt.toLocaleDateString(locale(), { day: "numeric", month: opts.month || "short", year: opts.short ? undefined : "numeric", timeZone: "UTC",
+    ...(opts.weekday ? { weekday: opts.weekday === "long" ? "long" : "short" } : {}) });
 }
 export function fmtAgo(iso) {
   if (!iso) return "";
