@@ -74,17 +74,20 @@ export async function render(el, args, params, ctx) {
   }
   const relatedRows = [...related].map(([tk, list]) => ({ tk, list })).sort((a, b) => b.list.length - a.list.length || a.tk.localeCompare(b.tk));
 
+  const bold = (x) => `<b>${esc(x)}</b>`;
   el.innerHTML = `
     <div class="entity-head">
-      <div><span class="eyebrow">${esc(t("colTicker"))}</span>
-        <h1 class="mono">${esc(ticker)} ${starButton("stock", ticker)}</h1>
-        <p class="muted">${esc((data.ticker && data.ticker.name) || "")}</p></div>
+      <div><h1>${esc(ticker)} ${starButton("stock", ticker)}</h1>
+        <p class="muted entity-sub">${esc((data.ticker && data.ticker.name) || "")}</p></div>
       <div class="entity-actions"><a class="btn" href="#/map?f=${encodeURIComponent(`t:${ticker}`)}">${esc(t("openInMap"))}</a></div>
     </div>
-    <div class="grid-2">
-      ${section(t("whalesHold"), `<div class="big-number">${fmtPct(whalePct, 1)}<span class="muted"> · ${esc(t("freeFloatAtMost", fmtPct(Math.max(0, 100 - whalePct), 1)))}</span></div>
-        ${concentrationMeter(whalePct)}${badges ? `<div class="badges">${badges}</div>` : ""}`, { help: t("concentrationHelp") })}
-      ${section(t("flagsTitle"), flagList(data.flags.map((f) => ({ ...f, ticker, holder_name: hname(f.holder_id) })), { showDate: true, limit: 5 }), { count: data.flags.length })}
+    <div class="entity-grid">
+      <div class="entity-sum">
+        <p class="day-sum stock-sum">${t("stockSum", bold(fmtPct(whalePct, 1)), esc(ticker), bold(fmtPct(Math.max(0, 100 - whalePct), 1)))}</p>
+        ${concentrationMeter(whalePct)}${badges ? `<div class="badges">${badges}</div>` : ""}
+        <p class="help">${esc(t("concentrationHelp"))}</p>
+      </div>
+      ${section(t("flagsTitle"), flagList(data.flags.map((f) => ({ ...f, ticker, holder_name: hname(f.holder_id) })), { showDate: true, limit: 3 }), { count: data.flags.length })}
     </div>
     ${section(t("composition"), `${chips("range", [["3m", t("range3m")], ["1y", t("range1y")], ["all", t("rangeAll")]], range)}
       <div id="stack" class="chart"></div>
@@ -96,7 +99,7 @@ export async function render(el, args, params, ctx) {
     ${section(t("holdersNow"), '<div id="holders-table"></div>', { count: current.length })}
     ${section(t("timeline"), '<div id="events-table"></div>', { count: events.length })}
     ${relatedRows.length ? section(t("related"), `<ul class="related">${relatedRows.slice(0, 40).map((r) => `<li>${stockLink(r.tk)}
-      <span class="muted">${r.list.map((x) => `${esc(hname(x.hid))} ${fmtPct(x.pct, 1)}`).join(" · ")}</span></li>`).join("")}</ul>`, { count: relatedRows.length }) : ""}`;
+      <span class="muted">${r.list.map((x) => `${esc(hname(x.hid))} ${fmtPct(x.pct, 1)}`).join(", ")}</span></li>`).join("")}</ul>`, { count: relatedRows.length }) : ""}`;
 
   el.querySelectorAll('[data-chip="range"]').forEach((c) => c.addEventListener("click", () => {
     location.hash = `#/stock/${ticker}?range=${c.dataset.value}&keep=1`;
@@ -124,7 +127,7 @@ export async function render(el, args, params, ctx) {
         return `<details class="custody"><summary>${open.length}</summary><ul>${open.sort((a, b) => b.shares - a.shares).map((a) =>
           `<li><span class="cust cust-${esc(a.type)}">${esc(t("custodianTypes")[a.type] || a.type)}</span> ${esc(a.account)} <span class="num muted">${fmtInt(a.shares)}</span></li>`).join("")}</ul>
           ${moves ? `<p class="muted">${esc(t("custodyHistory"))}:</p><ul class="cust-hist">${list.filter((a) => a.to).slice(-8).reverse().map((a) =>
-            `<li class="num muted">${esc(fmtDate(a.from))} → ${esc(fmtDate(a.to))} · ${esc(a.account)} · ${fmtInt(a.shares)}</li>`).join("")}</ul>` : ""}</details>`;
+            `<li class="num muted">${esc(fmtDate(a.from))} → ${esc(fmtDate(a.to))}, ${esc(a.account)}, ${fmtInt(a.shares)}</li>`).join("")}</ul>` : ""}</details>`;
       }, sort: (h) => (accounts.get(h.id) || []).filter((a) => !a.to).length },
     ],
     rows: current, sortBy: 1, limit: 30, csvName: `idx-5pct-${ticker}-holders.csv`,

@@ -58,12 +58,13 @@ export async function render(el, args, params, ctx) {
 
   el.innerHTML = `
     <div class="entity-head">
-      <div><span class="eyebrow">${kindTag(h.kind)}${h.country ? ` · ${esc(h.country)}` : ""}</span>
-        <h1>${esc(h.display_name)} ${starButton("whale", h.id, h.display_name)}</h1>
-        <p class="muted">${esc(t("firstSeen"))} ${esc(fmtDate(h.first_seen))} · ${esc(t("lastSeen"))} ${esc(fmtDate(h.last_seen))}
+      <div><h1>${esc(h.display_name)} ${starButton("whale", h.id, h.display_name)}</h1>
+        <p class="muted entity-sub">${kindTag(h.kind)}${h.country ? ` ${esc(h.country)}` : ""}<br>
+          ${esc(`${t("firstSeen")} ${fmtDate(h.first_seen)}, ${t("lastSeen")} ${fmtDate(h.last_seen)}.`.replace(/^./, (c) => c.toUpperCase()))}
           ${h.kind === "nominee" ? `<br>${esc(t("nomineeHelp"))}` : ""}</p></div>
       <div class="entity-actions"><a class="btn" href="#/map?f=${encodeURIComponent(`h:${h.id}`)}">${esc(t("openInMap"))}</a></div>
     </div>
+    <p class="day-sum whale-sum">${t("whaleSum", holdings.length, (x) => `<b>${esc(fmtInt(x))}</b>`)}</p>
     ${section(t("portfolio"), '<div id="holdings-table"></div>', { count: holdings.length })}
     ${section(t("portfolioTimeline"), `<div id="gantt" class="chart"></div>${byTicker.size > GANTT_ROWS ? `<p class="muted small">${GANTT_ROWS} / ${byTicker.size}</p>` : ""}`, { help: t("ganttHelp") })}
     <div class="grid-2">
@@ -75,7 +76,7 @@ export async function render(el, args, params, ctx) {
     ${section(t("namesUsed"), `<div id="names-table"></div>
       ${data.aliases.length ? `<details class="more"><summary>${esc(t("matching"))} (${data.aliases.length})</summary><p class="help">${esc(t("matchHelp"))}</p>
         <ul class="aliases">${data.aliases.map(([key, reason, on, detail]) => `<li><span class="num muted">${esc(fmtDate(on))}</span> ${esc(key)}
-          <span class="muted">· ${esc(t(`reason_${reason}`))}${detail && detail.ticker ? ` · ${esc(detail.ticker)}` : ""}${detail && detail.shares ? ` · ${fmtInt(detail.shares)}` : ""}</span></li>`).join("")}</ul></details>` : ""}`,
+          <span class="muted">(${esc(t(`reason_${reason}`))}${detail && detail.ticker ? `, ${esc(detail.ticker)}` : ""}${detail && detail.shares ? `, ${fmtInt(detail.shares)}` : ""})</span></li>`).join("")}</ul></details>` : ""}`,
       { count: others.length + 1 })}`;
 
   dataTable(el.querySelector("#holdings-table"), {
