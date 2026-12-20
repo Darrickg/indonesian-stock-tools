@@ -109,7 +109,7 @@ export function flagList(flags, { showDate = false, limit = 12 } = {}) {
   const sorted = [...flags].sort((a, b) => (showDate ? String(b.date).localeCompare(String(a.date)) : 0)
     || SEV[a.severity] - SEV[b.severity] || ((b.detail && b.detail.points) || 0) - ((a.detail && a.detail.points) || 0));
   const item = (f) => `<li>${sevBadge(f.severity)}<div><div>${esc(flagText(f))}</div>
-    <div class="meta">${esc(ruleName(f.rule))}${f.ticker ? ` · ${stockLink(f.ticker)}` : ""}${f.holder_id ? ` · ${whaleLink(f.holder_id, f.holder_name)}` : ""}${showDate ? ` · ${esc(fmtDate(f.date))}` : ""}</div></div></li>`;
+    <div class="meta">${esc(ruleName(f.rule))}${f.ticker ? `, ${stockLink(f.ticker)}` : ""}${f.holder_id ? `, ${whaleLink(f.holder_id, f.holder_name)}` : ""}${showDate ? `, ${esc(fmtDate(f.date))}` : ""}</div></div></li>`;
   const head = sorted.slice(0, limit);
   const rest = sorted.slice(limit);
   return `<ul class="flags">${head.map(item).join("")}</ul>${rest.length ? `<details class="more"><summary>${esc(t("showAll", sorted.length))}</summary><ul class="flags">${rest.map(item).join("")}</ul></details>` : ""}`;
