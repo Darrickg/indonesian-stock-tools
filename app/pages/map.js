@@ -121,7 +121,7 @@ export async function render(el, args, params, ctx) {
   } else {
     const g = (ftype === "g" && groups.find((x) => x.stocks.has(fval))) || groups[0];
     if (g) {
-      title = `${g.title} · ${t("groupStocks", g.stocks.size)}`;
+      title = `${g.title}: ${t("groupStocks", g.stocks.size)}`;
       graph = subgraph(g.stocks, edges, holderInfo, recentFrom, { dropSmallLeaves: g.stocks.size > BIG_GROUP });
     }
   }
@@ -138,7 +138,7 @@ export async function render(el, args, params, ctx) {
 
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t("mapTitle"))}</h1><p class="help">${esc(t("mapHelp"))}</p></div>
-    <div class="map-controls card">
+    <div class="map-controls">
       <label class="slider"><span>${esc(t("asOf"))} <strong class="num" id="as-of-label">${esc(fmtDate(date))}</strong></span>
         <input type="range" id="as-of" min="0" max="${m.dates.length - 1}" value="${dateIdx}" aria-label="${esc(t("asOf"))}"></label>
       <label class="check"><input type="checkbox" id="include-all" ${includeAll ? "checked" : ""}> ${esc(t("includeNominees"))}</label>
@@ -149,7 +149,7 @@ export async function render(el, args, params, ctx) {
         <h2>${esc(t("groups"))}<span class="count">${groups.length}</span></h2>
         <input type="search" id="group-filter" placeholder="${esc(t("filterGroups"))}" aria-label="${esc(t("filterGroups"))}">
         <ol class="group-list">${groups.map((g, i) => `<li data-i="${i}"><button type="button" data-anchor="${esc(g.anchor)}" aria-pressed="${g.anchor === activeAnchor}">
-          <span class="g-title">${esc(g.title)}</span><span class="g-stats muted">${esc(t("groupStocks", g.stocks.size))} · ${esc(t("groupWhales", g.linkers.length))}</span></button></li>`).join("")}</ol>
+          <span class="g-title">${esc(g.title)}</span><span class="g-stats muted">${esc(t("groupStocks", g.stocks.size))}, ${esc(t("groupWhales", g.linkers.length))}</span></button></li>`).join("")}</ol>
         <p class="state" id="no-groups" hidden>${esc(t("mapNothing"))}</p>
       </aside>
       <div class="map-main">
@@ -158,6 +158,7 @@ export async function render(el, args, params, ctx) {
           <div class="legend map-legend">${["company", "person", "fund", "government", "nominee"].map((k) => `<span><span class="dot" style="background:${KIND_COLOR[k]}"></span>${esc(t(`kind_${k}`))}</span>`).join("")}
             <span><span class="sq"></span>${esc(t("tickers"))}</span><span><span class="line-key recent"></span>${esc(t("recentChange"))}</span></div>
           <div id="graph" class="chart">${graph ? "" : emptyBox(t("mapNothing"))}</div>
+          ${graph && !listView ? `<p class="help map-hint">${esc(t("zoomHint"))}</p>` : ""}
         </section>
         <section class="card" id="node-info"><p class="muted">${esc(t("selectNode"))}</p></section>
       </div>
@@ -184,7 +185,7 @@ export async function render(el, args, params, ctx) {
   });
 
   const info = el.querySelector("#node-info");
-  const showInfo = (node) => {
+  const showInfo = (node, fromTap = true) => {
     const isStock = node.type === "stock";
     const key = isStock ? node.label : Number(node.id.slice(2));
     const rows = isStock ? edges.filter((e) => e.tk === key) : edges.filter((e) => e.hid === key);
@@ -194,6 +195,10 @@ export async function render(el, args, params, ctx) {
       <ul class="node-holdings">${rows.sort((a, b) => b.pct - a.pct).map((e) => `<li>${isStock ? whaleLink(e.hid, (holderInfo.get(e.hid) || {}).name) : stockLink(e.tk)}
         <span class="num">${fmtPct(e.pct)}</span>${e.from >= recentFrom ? `<span class="badge recent">${esc(fmtDate(e.from))}</span>` : ""}</li>`).join("")}</ul>`;
     info.querySelector("[data-focus]").addEventListener("click", () => go({ f: node.id }));
+    // On a phone, bring the details into view only when they are entirely off screen.
+    if (fromTap && window.matchMedia("(max-width: 900px)").matches && info.getBoundingClientRect().top > window.innerHeight) {
+      info.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
   };
 
   if (!graph) return;
@@ -213,6 +218,6 @@ export async function render(el, args, params, ctx) {
   }
   if (selected) {
     const node = graph.nodes.find((n) => n.id === selected);
-    if (node) showInfo(node);
+    if (node) showInfo(node, false);
   }
 }
