@@ -3,7 +3,7 @@
 *Intip paus*: peek at the whales. Who owns Indonesia's listed companies, and who is buying or selling, every trading day. Built from the daily KSEI/IDX "shareholders above 5%" reports, collected since December 2023 and published on GitHub Pages.
 
 - **Today**: the latest report told as stories (one per stock or per whale), a treemap of where whales moved, housekeeping changes kept apart, and every change in a filterable table with CSV export.
-- **Map**: an ownership network of whales and stocks. Stocks linked by shared whales form groups (conglomerates); replay the map on any report day.
+- **Map**: big holders on one side, the companies they own on the other, one line per holding. Companies that share a holder form groups (conglomerates); replay the map on any report day.
 - **Explore**: accumulating / distributing whales, clusters, streaks, new whales, exits, free-float squeeze (whales holding 80%+), custody moves (possible pledges) and an accumulation score.
 - **Stock and whale pages**: concentration against the 15% free-float rule and the 92.5% HSC line, ownership over time, custodian accounts, holdings timeline, activity calendar, co-holders, every name a holder was reported under.
 - **Watchlist**: star stocks and whales (kept in your browser).

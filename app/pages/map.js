@@ -1,13 +1,12 @@
-// Map: ownership network of whales and stocks, grouped by shared whales.
+// Map: which big holders sit behind which companies, grouped by shared holders.
 import { t } from "../i18n.js";
 import { rpc, meta } from "../api.js";
 import { esc, fmtDate, fmtPct, stockLink, whaleLink, kindTag, tickerName } from "../format.js";
-import { section, dataTable, emptyBox } from "../ui.js";
-import { ownershipNetwork, KIND_COLOR } from "../charts/network.js";
+import { dataTable, emptyBox } from "../ui.js";
+import { ownerMap } from "../charts/ownermap.js";
 
 const EXCLUDED = new Set(["nominee", "government", "fund"]);
-const BIG_GROUP = 30;
-const MAX_NEIGHBOURS = 40;
+const MAX_COMPANIES = 30;
 
 // Connected components of stocks linked by whales holding 2+ of them.
 export function buildGroups(edges, holderInfo, includeAll) {
@@ -60,24 +59,27 @@ export function buildGroups(edges, holderInfo, includeAll) {
   }).sort((a, b) => b.stocks.size - a.stocks.size || b.linkers.length - a.linkers.length);
 }
 
-// Nodes and links for a set of stocks plus all their holders.
-function subgraph(stocks, edges, holderInfo, recentFrom, { dropSmallLeaves = false, extraHolders = new Set() } = {}) {
-  const inSet = edges.filter((e) => stocks.has(e.tk));
+// Company names without the "PT" and "Tbk" every listed company carries.
+const plainName = (s) => s.replace(/\b(PT|Tbk)\b\.?/gi, "").replace(/[\s,]+$/, "").trim();
+
+// What to draw for a set of companies: the holders that link two or more of
+// them, plus any that must show (the picked holder, or every holder of the
+// picked company). `only` limits it to a group's own linking holders. Past MAX_COMPANIES, the widest holders' companies are kept.
+function picture(stocks, edges, mustShow = new Set(), { mustKeep = null, only = null } = {}) {
+  const rows = edges.filter((e) => stocks.has(e.tk));
   const degree = new Map();
-  for (const e of inSet) degree.set(e.hid, (degree.get(e.hid) || 0) + 1);
-  const keep = inSet.filter((e) => !dropSmallLeaves || degree.get(e.hid) > 1 || e.pct >= 10 || extraHolders.has(e.hid));
-  const holders = new Set(keep.map((e) => e.hid));
-  const stockDegree = new Map();
-  for (const e of keep) stockDegree.set(e.tk, (stockDegree.get(e.tk) || 0) + 1);
-  const nodes = [
-    ...[...stocks].map((tk) => ({ id: `t:${tk}`, type: "stock", label: tk, degree: stockDegree.get(tk) || 0 })),
-    ...[...holders].map((hid) => {
-      const info = holderInfo.get(hid) || {};
-      return { id: `h:${hid}`, type: "holder", label: info.name || `#${hid}`, kind: info.kind || "unknown", degree: degree.get(hid), leaf: degree.get(hid) === 1 };
-    }),
-  ];
-  const links = keep.map((e) => ({ source: `h:${e.hid}`, target: `t:${e.tk}`, pct: e.pct, recent: e.from >= recentFrom }));
-  return { nodes, links, rows: keep };
+  for (const e of rows) degree.set(e.hid, (degree.get(e.hid) || 0) + 1);
+  let links = rows.filter((e) => !only || only.has(e.hid)).filter((e) => degree.get(e.hid) > 1 || mustShow.has(e.hid));
+  if (stocks.size > MAX_COMPANIES) {
+    const keep = new Set(mustKeep ? [mustKeep] : []);
+    const wide = [...links].sort((a, b) => mustShow.has(b.hid) - mustShow.has(a.hid) || degree.get(b.hid) - degree.get(a.hid) || a.hid - b.hid || b.pct - a.pct);
+    for (const e of wide) if (keep.size < MAX_COMPANIES) keep.add(e.tk);
+    links = links.filter((e) => keep.has(e.tk));
+    const left = links.reduce((m, e) => m.set(e.hid, (m.get(e.hid) || 0) + 1), new Map());
+    links = links.filter((e) => left.get(e.hid) > 1 || mustShow.has(e.hid));
+  }
+  const count = (key) => links.reduce((m, e) => m.set(e[key], (m.get(e[key]) || 0) + 1), new Map());
+  return { rows, links, owners: count("hid"), companies: count("tk") };
 }
 
 export async function render(el, args, params, ctx) {
@@ -95,71 +97,90 @@ export async function render(el, args, params, ctx) {
   const edges = data.edges.map(([tk, hid, pct, shares, from]) => ({ tk, hid, pct: Number(pct), shares, from }));
   const groups = buildGroups(edges, holderInfo, includeAll);
 
-  // What to draw: a node's neighbourhood, a group, or the largest group.
+  // Banks, brokers, the state and funds are named as such: they often hold for others.
+  const ownerNote = (hid, n) => {
+    const kind = (holderInfo.get(hid) || {}).kind;
+    return EXCLUDED.has(kind) ? `${t(`kind_${kind}`)}, ${t("ownerNote", n)}` : t("ownerNote", n);
+  };
+  const holderName = (hid) => (holderInfo.get(hid) || {}).name || `#${hid}`;
+
+  // What to draw: one company, one holder, a group, or the largest group.
   let title = "";
-  let graph = null;
+  let sum = "";
+  let pic = null;
   let selected = null;
+  const focused = focus.startsWith("t:") || focus.startsWith("h:");
   const [ftype, fval] = focus.split(":");
-  if (ftype === "t" || ftype === "h") {
-    const id = ftype === "t" ? fval : Number(fval);
-    selected = `${ftype}:${id}`;
-    const stocks = new Set();
-    const extra = new Set();
-    if (ftype === "t") {
-      stocks.add(id);
-      for (const e of edges.filter((x) => x.tk === id)) {
-        extra.add(e.hid);
-        const theirs = edges.filter((x) => x.hid === e.hid).sort((a, b) => b.pct - a.pct).slice(0, MAX_NEIGHBOURS);
-        theirs.forEach((x) => stocks.add(x.tk));
-      }
-    } else {
-      extra.add(id);
-      edges.filter((x) => x.hid === id).forEach((x) => stocks.add(x.tk));
+  const bold = (n) => `<b>${n}</b>`;
+  if (ftype === "t") {
+    const own = edges.filter((e) => e.tk === fval);
+    const holders = new Set(own.map((e) => e.hid));
+    const stocks = new Set(edges.filter((e) => holders.has(e.hid)).map((e) => e.tk));
+    title = tickerName(fval) ? `${fval}, ${tickerName(fval)}` : fval;
+    selected = `t:${fval}`;
+    if (stocks.size) {
+      pic = picture(stocks, edges, holders, { mustKeep: fval });
+      sum = t("mapSumStock", esc(fval), holders.size, stocks.size - 1, bold);
     }
-    title = t("neighbourhood", ftype === "t" ? id : (holderInfo.get(id) || {}).name || `#${id}`);
-    graph = stocks.size ? subgraph(stocks, edges, holderInfo, recentFrom, { dropSmallLeaves: stocks.size > BIG_GROUP, extraHolders: extra }) : null;
+  } else if (ftype === "h") {
+    const id = Number(fval);
+    const stocks = new Set(edges.filter((e) => e.hid === id).map((e) => e.tk));
+    title = holderInfo.has(id) ? holderName(id) : "";
+    selected = `h:${id}`;
+    if (stocks.size) {
+      // A holder of one company has no links to show, so show who else is in it.
+      const others = stocks.size === 1 ? edges.filter((e) => stocks.has(e.tk)).map((e) => e.hid) : [id];
+      pic = picture(stocks, edges, new Set(others));
+      sum = t("mapSumHolder", `<b>${esc(holderName(id))}</b>`, stocks.size, bold);
+    }
   } else {
-    const g = (ftype === "g" && groups.find((x) => x.stocks.has(fval))) || groups[0];
+    const g = ftype === "g" ? groups.find((x) => x.stocks.has(fval)) : groups[0];
     if (g) {
-      title = `${g.title} · ${t("groupStocks", g.stocks.size)}`;
-      graph = subgraph(g.stocks, edges, holderInfo, recentFrom, { dropSmallLeaves: g.stocks.size > BIG_GROUP });
+      title = g.title;
+      pic = picture(g.stocks, edges, new Set(), { only: new Set(g.linkers) });
+      sum = t("mapSumGroup", g.stocks.size, g.linkers.length, bold);
+      const widest = [...pic.owners].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+      selected = widest ? `h:${widest[0]}` : null;
     }
   }
   const activeAnchor = ftype === "g" ? fval : !focus && groups[0] ? groups[0].anchor : null;
-  const go = (updates) => {
+  const go = (updates, { top = false } = {}) => {
     const p = new URLSearchParams(params);
     for (const [k, v] of Object.entries(updates)) {
       if (v === null || v === "") p.delete(k);
       else p.set(k, v);
     }
-    p.set("keep", "1");
+    if (top) p.delete("keep");
+    else p.set("keep", "1");
     location.hash = `#/map?${p}`;
   };
 
+  const cut = pic && pic.companies.size < new Set(pic.rows.map((e) => e.tk)).size;
   el.innerHTML = `
-    <div class="page-head"><h1>${esc(t("mapTitle"))}</h1><p class="help">${esc(t("mapHelp"))}</p></div>
-    <div class="map-controls card">
-      <label class="slider"><span>${esc(t("asOf"))} <strong class="num" id="as-of-label">${esc(fmtDate(date))}</strong></span>
-        <input type="range" id="as-of" min="0" max="${m.dates.length - 1}" value="${dateIdx}" aria-label="${esc(t("asOf"))}"></label>
-      <label class="check"><input type="checkbox" id="include-all" ${includeAll ? "checked" : ""}> ${esc(t("includeNominees"))}</label>
-      <div class="seg-toggle" role="group"><button type="button" data-v="" aria-pressed="${!listView}">${esc(t("graphView"))}</button><button type="button" data-v="list" aria-pressed="${listView}">${esc(t("listView"))}</button></div>
-    </div>
+    <div class="page-head"><h1>${esc(t("mapTitle"))}</h1></div>
+    ${sum ? `<p class="day-sum">${sum}</p>` : ""}
     <div class="map-layout">
       <aside class="card groups-panel">
         <h2>${esc(t("groups"))}<span class="count">${groups.length}</span></h2>
+        <p class="help">${esc(t("groupsHelp"))}</p>
         <input type="search" id="group-filter" placeholder="${esc(t("filterGroups"))}" aria-label="${esc(t("filterGroups"))}">
         <ol class="group-list">${groups.map((g, i) => `<li data-i="${i}"><button type="button" data-anchor="${esc(g.anchor)}" aria-pressed="${g.anchor === activeAnchor}">
-          <span class="g-title">${esc(g.title)}</span><span class="g-stats muted">${esc(t("groupStocks", g.stocks.size))} · ${esc(t("groupWhales", g.linkers.length))}</span></button></li>`).join("")}</ol>
+          <span class="g-title">${esc(g.title)}</span><span class="g-stats muted">${esc(t("groupStocks", g.stocks.size))}, ${esc(t("groupWhales", g.linkers.length))}</span></button></li>`).join("")}</ol>
         <p class="state" id="no-groups" hidden>${esc(t("mapNothing"))}</p>
+        <label class="check"><input type="checkbox" id="include-all" ${includeAll ? "checked" : ""}> ${esc(t("includeNominees"))}</label>
       </aside>
       <div class="map-main">
         <section class="card">
-          <header class="card-head"><h2>${esc(title)}</h2></header>
-          <div class="legend map-legend">${["company", "person", "fund", "government", "nominee"].map((k) => `<span><span class="dot" style="background:${KIND_COLOR[k]}"></span>${esc(t(`kind_${k}`))}</span>`).join("")}
-            <span><span class="sq"></span>${esc(t("tickers"))}</span><span><span class="line-key recent"></span>${esc(t("recentChange"))}</span></div>
-          <div id="graph" class="chart">${graph ? "" : emptyBox(t("mapNothing"))}</div>
+          <header class="card-head"><h2>${esc(title)}</h2>
+            <div class="seg-toggle" role="group"><button type="button" data-v="" aria-pressed="${!listView}">${esc(t("graphView"))}</button><button type="button" data-v="list" aria-pressed="${listView}">${esc(t("listView"))}</button></div></header>
+          ${pic && !listView ? `<p class="help">${esc(t("mapHelp"))}</p>` : ""}
+          ${pic && !focused && !listView ? `<p class="help">${esc(t("mapOnly"))}</p>` : ""}
+          ${cut && !listView ? `<p class="help">${esc(t("mapCut", pic.companies.size))}</p>` : ""}
+          <label class="slider"><span>${esc(t("asOf"))} <strong class="num" id="as-of-label">${esc(fmtDate(date))}</strong></span>
+            <input type="range" id="as-of" min="0" max="${m.dates.length - 1}" value="${dateIdx}" aria-label="${esc(t("asOf"))}"></label>
+          <div id="graph">${pic ? "" : emptyBox(t("mapNoData"))}</div>
         </section>
-        <section class="card" id="node-info"><p class="muted">${esc(t("selectNode"))}</p></section>
+        <section class="card" id="node-info" aria-live="polite"></section>
       </div>
     </div>`;
 
@@ -169,7 +190,7 @@ export async function render(el, args, params, ctx) {
   slider.addEventListener("change", () => go({ d: m.dates[Number(slider.value)] === m.latest ? null : m.dates[Number(slider.value)] }));
   el.querySelector("#include-all").addEventListener("change", (ev) => go({ all: ev.target.checked ? "1" : null }));
   el.querySelectorAll(".seg-toggle button").forEach((b) => b.addEventListener("click", () => go({ v: b.dataset.v || null })));
-  el.querySelectorAll("[data-anchor]").forEach((b) => b.addEventListener("click", () => go({ f: `g:${b.dataset.anchor}` })));
+  el.querySelectorAll("[data-anchor]").forEach((b) => b.addEventListener("click", () => go({ f: `g:${b.dataset.anchor}` }, { top: true })));
   el.querySelector("#group-filter").addEventListener("input", (ev) => {
     const q = ev.target.value.trim().toUpperCase();
     let shown = 0;
@@ -184,19 +205,21 @@ export async function render(el, args, params, ctx) {
   });
 
   const info = el.querySelector("#node-info");
-  const showInfo = (node) => {
-    const isStock = node.type === "stock";
-    const key = isStock ? node.label : Number(node.id.slice(2));
-    const rows = isStock ? edges.filter((e) => e.tk === key) : edges.filter((e) => e.hid === key);
-    info.innerHTML = `<header class="card-head"><h2>${isStock ? `${stockLink(key)} <span class="muted">${esc(tickerName(key))}</span>` : `${whaleLink(key, node.label)} ${kindTag(node.kind)}`}</h2>
-      <div class="actions"><button type="button" class="btn" data-focus="${esc(node.id)}">${esc(t("focusHere"))}</button>
+  const showInfo = (nodeId) => {
+    const isStock = nodeId.startsWith("t:");
+    const key = isStock ? nodeId.slice(2) : Number(nodeId.slice(2));
+    const rows = edges.filter((e) => (isStock ? e.tk : e.hid) === key).sort((a, b) => b.pct - a.pct);
+    info.innerHTML = `<header class="card-head"><h2>${isStock ? `${stockLink(key)} <span class="muted">${esc(tickerName(key))}</span>` : `${whaleLink(key, holderName(key))} ${kindTag((holderInfo.get(key) || {}).kind)}`}</h2>
+      <div class="actions">${nodeId === focus ? "" : `<button type="button" class="btn" data-focus>${esc(t("focusHere"))}</button>`}
         <a class="btn" href="${isStock ? `#/stock/${esc(key)}` : `#/whale/${key}`}">${esc(t("openPage"))}</a></div></header>
-      <ul class="node-holdings">${rows.sort((a, b) => b.pct - a.pct).map((e) => `<li>${isStock ? whaleLink(e.hid, (holderInfo.get(e.hid) || {}).name) : stockLink(e.tk)}
-        <span class="num">${fmtPct(e.pct)}</span>${e.from >= recentFrom ? `<span class="badge recent">${esc(fmtDate(e.from))}</span>` : ""}</li>`).join("")}</ul>`;
-    info.querySelector("[data-focus]").addEventListener("click", () => go({ f: node.id }));
+      <p class="help">${esc(t(isStock ? "infoStock" : "infoHolder", rows.length))}</p>
+      <ul class="node-holdings">${rows.map((e) => `<li>${isStock ? whaleLink(e.hid, holderName(e.hid)) : `<span>${stockLink(e.tk)} <span class="muted">${esc(tickerName(e.tk))}</span></span>`}
+        ${e.from >= recentFrom ? `<span class="badge recent">${esc(t("changedOn", fmtDate(e.from)))}</span>` : ""}<span class="num">${fmtPct(e.pct)}</span></li>`).join("")}</ul>`;
+    const btn = info.querySelector("[data-focus]");
+    if (btn) btn.addEventListener("click", () => go({ f: nodeId }, { top: true }));
   };
 
-  if (!graph) return;
+  if (!pic) { info.hidden = true; return; }
   const graphEl = el.querySelector("#graph");
   if (listView) {
     dataTable(graphEl, {
@@ -206,13 +229,15 @@ export async function render(el, args, params, ctx) {
         { label: t("colPct"), cls: "r num", html: (r) => fmtPct(r.pct), sort: (r) => r.pct },
         { label: t("recentChange"), cls: "num", html: (r) => (r.from >= recentFrom ? esc(fmtDate(r.from)) : ""), sort: (r) => r.from },
       ],
-      rows: graph.rows, sortBy: 0, desc: false, limit: 100, csvName: `idx-5pct-map-${date}.csv`,
+      rows: pic.rows, sortBy: 0, desc: false, limit: 100, csvName: `idx-5pct-map-${date}.csv`,
     });
   } else {
-    await ownershipNetwork(graphEl, { ...graph, selected, onSelect: showInfo });
+    ownerMap(graphEl, {
+      owners: [...pic.owners].map(([hid, n]) => ({ id: `h:${hid}`, name: holderName(hid), note: ownerNote(hid, n) })),
+      companies: [...pic.companies.keys()].map((tk) => ({ id: `t:${tk}`, name: tk, note: plainName(tickerName(tk)) })),
+      links: pic.links.map((e) => ({ owner: `h:${e.hid}`, company: `t:${e.tk}`, pct: e.pct })),
+      selected, heads: [t("mapHolders"), t("mapCompanies")], onSelect: showInfo,
+    });
   }
-  if (selected) {
-    const node = graph.nodes.find((n) => n.id === selected);
-    if (node) showInfo(node);
-  }
+  if (selected) showInfo(selected);
 }
