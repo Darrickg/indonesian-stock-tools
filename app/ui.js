@@ -58,7 +58,10 @@ export function downloadCsv(filename, header, rows) {
 }
 
 // ---------- sortable table ----------
-// columns: [{ label, cls, html(row), sort(row) -> number|string, csv(row) }]
+// columns: [{ label, cls, html(row), sort(row) -> number|string, csv(row), m }]
+// When columns carry m, each row becomes a short block on a phone: "lead" and
+// "main" share the first line, "name" gets its own, "sub" cells follow with
+// their label.
 export function dataTable(el, { columns, rows, sortBy = null, desc = true, limit = 50, csvName = null }) {
   let key = sortBy;
   let dir = desc ? -1 : 1;
@@ -74,12 +77,12 @@ export function dataTable(el, { columns, rows, sortBy = null, desc = true, limit
       return (va < vb ? -1 : 1) * dir;
     }) : rows;
     const visible = sorted.slice(0, shown);
-    el.innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr>${columns.map((c, i) => {
+    el.innerHTML = rows.length ? `<div class="table-wrap"><table${columns.some((c) => c.m) ? ' class="stack"' : ""}><thead><tr data-by="${esc(t("sortBy"))}">${columns.map((c, i) => {
       const label = esc(c.label);
       if (!c.sort) return `<th class="${c.cls || ""}">${label}</th>`;
       const state = i === key ? (dir < 0 ? "descending" : "ascending") : "none";
       return `<th class="${c.cls || ""}" aria-sort="${state}"><button type="button" data-sort="${i}">${label}${i === key ? (dir < 0 ? " ↓" : " ↑") : ""}</button></th>`;
-    }).join("")}</tr></thead><tbody>${visible.map((r) => `<tr>${columns.map((c) => `<td class="${c.cls || ""}">${c.html(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    }).join("")}</tr></thead><tbody>${visible.map((r) => `<tr>${columns.map((c) => `<td class="${c.cls || ""}"${c.m ? ` data-m="${c.m}" data-label="${esc(c.label)}"` : ""}>${c.html(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <div class="table-foot">${sorted.length > shown ? `<button type="button" class="link-btn" data-more>${esc(t("showAll", sorted.length))}</button>` : ""}
       ${csvName ? `<button type="button" class="link-btn" data-csv>${esc(t("exportCsv"))}</button>` : ""}</div>` : emptyBox();
     el.querySelectorAll("[data-sort]").forEach((b) => b.addEventListener("click", () => {
