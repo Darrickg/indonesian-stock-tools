@@ -58,11 +58,12 @@ export function downloadCsv(filename, header, rows) {
 }
 
 // ---------- sortable table ----------
+// csvExtra: columns ({ label, csv }) that go in the CSV only.
 // columns: [{ label, cls, html(row), sort(row) -> number|string, csv(row), m }]
 // When columns carry m, each row becomes a short block on a phone: "lead" and
 // "main" share the first line, "name" gets its own, "sub" cells follow with
 // their label.
-export function dataTable(el, { columns, rows, sortBy = null, desc = true, limit = 50, csvName = null }) {
+export function dataTable(el, { columns, rows, sortBy = null, desc = true, limit = 50, csvName = null, csvExtra = [] }) {
   let key = sortBy;
   let dir = desc ? -1 : 1;
   let shown = limit;
@@ -95,8 +96,8 @@ export function dataTable(el, { columns, rows, sortBy = null, desc = true, limit
     if (more) more.onclick = () => { shown = Infinity; draw(); };
     const csv = el.querySelector("[data-csv]");
     if (csv) {
-      csv.onclick = () => downloadCsv(csvName, columns.map((c) => c.label),
-        sorted.map((r) => columns.map((c) => (c.csv ? c.csv(r) : c.sort ? c.sort(r) : ""))));
+      csv.onclick = () => downloadCsv(csvName, [...columns, ...csvExtra].map((c) => c.label),
+        sorted.map((r) => [...columns, ...csvExtra].map((c) => (c.csv ? c.csv(r) : c.sort ? c.sort(r) : ""))));
     }
   };
   draw();
