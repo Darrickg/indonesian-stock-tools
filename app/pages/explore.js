@@ -1,7 +1,7 @@
 // Explore: preset screens over the last N report days.
 import { t } from "../i18n.js";
 import { rpc } from "../api.js";
-import { esc, fmtDate, fmtInt, fmtPct, fmtPts, fmtSigned, signClass, stockLink, whaleLink, kindTag, tickerName } from "../format.js";
+import { esc, fmtDate, fmtInt, fmtPct, fmtShare, fmtPts, fmtSigned, signClass, stockLink, whaleLink, kindTag, tickerName } from "../format.js";
 import { section, dataTable } from "../ui.js";
 import { concentrationMeter } from "../charts/bars.js";
 
@@ -15,8 +15,6 @@ const PERIODS = [5, 30, 90, 250];
 const KINDS = ["person", "company", "fund", "government", "nominee"];
 
 const pts = (r) => Number(r.pct_end) - Number(r.pct_start);
-// 0 in the data means "not in the report", and the report starts at 5%.
-const share = (p) => (Number(p) > 0 ? fmtPct(p) : t("under5"));
 const tickerCol = () => ({ label: t("colTicker"), m: "lead", html: (r) => stockLink(r.ticker), sort: (r) => r.ticker, csv: (r) => r.ticker });
 const companyCol = () => ({ label: t("colTicker"), m: "lead", html: (r) => `${stockLink(r.ticker)} <span class="muted">${esc(tickerName(r.ticker))}</span>`, sort: (r) => r.ticker, csv: (r) => r.ticker });
 const holderCol = () => ({ label: t("colHolder"), m: "name", html: (r) => `${whaleLink(r.holder_id, r.holder_name)} ${kindTag(r.holder_kind)}`, sort: (r) => r.holder_name, csv: (r) => r.holder_name });
@@ -95,10 +93,10 @@ export async function render(el, args, params, ctx) {
     const rows = byKind(moves.rows).filter((r) => (up ? pts(r) > 0 : pts(r) < 0));
     const top = [...rows].sort((a, b) => Math.abs(pts(b)) - Math.abs(pts(a)))[0];
     say(t(`s_${preset}`, rows.length, per, bold),
-      top && t("s_biggest", whaleLink(top.holder_id, top.holder_name), stockLink(top.ticker), share(top.pct_start), share(top.pct_end)));
+      top && t("s_biggest", whaleLink(top.holder_id, top.holder_name), stockLink(top.ticker), fmtShare(top.pct_start), fmtShare(top.pct_end)));
     dataTable(out, {
       columns: [tickerCol(), holderCol(),
-        { label: t("colFromTo"), cls: "r num", m: "sub", html: (r) => `${esc(share(r.pct_start))} → ${esc(share(r.pct_end))}`, csv: (r) => `${r.pct_start} -> ${r.pct_end}` },
+        { label: t("colFromTo"), cls: "r num", m: "sub", html: (r) => `${esc(fmtShare(r.pct_start))} → ${esc(fmtShare(r.pct_end))}`, csv: (r) => `${r.pct_start} -> ${r.pct_end}` },
         { label: t("colChanged"), cls: "r num", m: "main", html: (r) => `<span class="${signClass(pts(r))}">${esc(fmtPts(pts(r)))}</span>`, sort: (r) => Math.abs(pts(r)), csv: (r) => pts(r) },
         { label: t("colBuySell"), cls: "num", m: "sub", html: (r) => esc(t("daysBuySell", r.buy_days, r.sell_days)), sort: (r) => (up ? r.buy_days : r.sell_days), csv: (r) => `${r.buy_days}/${r.sell_days}` },
         { label: t("colLastMove"), cls: "num", m: "sub", html: (r) => esc(fmtDate(r.last_move)), sort: (r) => r.last_move },

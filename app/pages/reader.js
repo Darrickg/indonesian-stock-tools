@@ -4,7 +4,7 @@
 import { t } from "../i18n.js";
 import { meta } from "../api.js";
 import { esc, fmtInt, fmtSigned, fmtPct, fmtDate, signClass, stockLink } from "../format.js";
-import { section, dataTable, emptyBox } from "../ui.js";
+import { section, dataTable } from "../ui.js";
 
 const IDX_PAGE = "https://www.idx.co.id/id/perusahaan-tercatat/data-kepemilikan-saham/";
 
@@ -99,7 +99,7 @@ function dateNote(payload, m) {
   const d = payload.reportDate;
   const latest = m && m.latest;
   const onSite = d && m && m.dates && m.dates.includes(d);
-  const head = d ? `<p class="reader-date"><strong>${esc(t("readerReportFor", fmtDate(d)))}${payload.prevDate ? ` · ${esc(t("readerComparedTo", fmtDate(payload.prevDate)))}` : ""}</strong>
+  const head = d ? `<p class="reader-date"><strong>${esc(t("readerReportFor", fmtDate(d)))}</strong>${payload.prevDate ? `, ${esc(t("readerComparedTo", fmtDate(payload.prevDate)))}` : ""}
     ${onSite ? `<br><a href="${d === latest ? "#/" : `#/day/${esc(d)}`}">${esc(t("readerOnSite"))}</a>` : ""}</p>` : "";
   if (onSite) return head;
   // Not on the site yet (or unknown): say what this quick read can't show.
@@ -115,14 +115,12 @@ function drawResults(el, m) {
   if (!last) { out.innerHTML = ""; return; }
   const { payload, name } = last;
   const rows = rowsOf(payload);
-  const s = payload.summary || {};
-  const buyers = rows.filter((r) => r.sharesChange > 0 && !r.adjust).length;
-  const sellers = rows.filter((r) => r.sharesChange < 0 && !r.adjust).length;
-  out.innerHTML = `${dateNote(payload, m)}
-    <div class="kpis reader-kpis">
-      ${[["readerHolders", rows.length, ""], ["readerBuying", buyers, "pos"], ["readerSelling", sellers, "neg"], ["readerStocks", s.tickers, ""], ["readerRows", s.total_rows, "muted"]]
-        .map(([k, v, cls]) => `<div class="kpi"><div class="kpi-label">${esc(t(k))}</div><div class="kpi-value ${cls}">${esc(fmtInt(v))}</div></div>`).join("")}
-    </div>
+  const up = rows.filter((r) => r.sharesChange > 0 && !r.adjust);
+  const down = rows.filter((r) => r.sharesChange < 0 && !r.adjust);
+  const companies = new Set([...up, ...down].map((r) => r.ticker)).size;
+  const bold = (n, cls = "") => `<b class="${cls}">${fmtInt(n)}</b>`;
+  out.innerHTML = `<p class="day-sum">${t("readerSum", up.length, down.length, companies, bold)}</p>
+    ${dateNote(payload, m)}
     ${section(t("readerChanges"), `<input type="search" id="reader-filter" class="filter-input" placeholder="${esc(t("readerFilter"))}" aria-label="${esc(t("readerFilter"))}"><div id="reader-table"></div>`,
       { count: rows.length, help: t("readerChangesHelp", name) })}`;
   const tableEl = out.querySelector("#reader-table");
@@ -131,14 +129,14 @@ function drawResults(el, m) {
     const shown = needle ? rows.filter((r) => r.ticker.toUpperCase().includes(needle) || r.owner.toUpperCase().includes(needle)) : rows;
     dataTable(tableEl, {
       columns: [
-        { label: t("colTicker"), html: (r) => stockLink(r.ticker), sort: (r) => r.ticker, csv: (r) => r.ticker },
-        { label: t("colHolder"), html: (r) => `${esc(r.owner)}${r.country ? ` <span class="muted">${esc(r.country)}</span>` : ""}`, sort: (r) => r.owner, csv: (r) => r.owner },
-        { label: t("colShares"), cls: "r num", html: (r) => esc(fmtInt(r.shares)), sort: (r) => r.shares, csv: (r) => r.shares },
-        { label: t("colChange"), cls: "r num", html: (r) => `<span class="${r.adjust ? "muted" : signClass(r.sharesChange)}">${esc(fmtSigned(r.sharesChange))}</span>`, sort: (r) => r.sharesChange, csv: (r) => r.sharesChange },
-        { label: t("colPct"), cls: "r num", html: (r) => esc(fmtPct(r.pct)), sort: (r) => r.pct, csv: (r) => r.pct },
-        { label: t("colPts"), cls: "r num", html: (r) => (r.adjust ? `<span class="ev ev-adjust" title="${esc(t("readerAdjustHelp"))}">${esc(t("ev_adjust"))}</span>`
+        { label: t("colTicker"), m: "lead", html: (r) => stockLink(r.ticker), sort: (r) => r.ticker, csv: (r) => r.ticker },
+        { label: t("colHolder"), m: "name", html: (r) => `${esc(r.owner)}${r.country ? ` <span class="muted">${esc(r.country)}</span>` : ""}`, sort: (r) => r.owner, csv: (r) => r.owner },
+        { label: t("colShares"), cls: "r num", m: "sub", html: (r) => esc(fmtInt(r.shares)), sort: (r) => r.shares, csv: (r) => r.shares },
+        { label: t("colChange"), cls: "r num", m: "main", html: (r) => `<span class="${r.adjust ? "muted" : signClass(r.sharesChange)}">${esc(fmtSigned(r.sharesChange))}</span>`, sort: (r) => r.sharesChange, csv: (r) => r.sharesChange },
+        { label: t("readerShare"), cls: "r num", m: "sub", html: (r) => esc(fmtPct(r.pct)), sort: (r) => r.pct, csv: (r) => r.pct },
+        { label: t("readerPts"), cls: "r num", m: "sub", html: (r) => (r.adjust ? `<span class="ev ev-adjust" title="${esc(t("readerAdjustHelp"))}">${esc(t("ev_adjust"))}</span>`
           : `<span class="${signClass(r.pctChange || r.sharesChange)}">${esc(pctMove(r.pctChange, r.sharesChange))}</span>`), sort: (r) => r.pctChange, csv: (r) => r.pctChange },
-        { label: t("readerAccountsCol"), html: accountsCell, sort: (r) => r.entries.length, csv: (r) => r.entries.map((e) => e.sekuritas).join(" | ") },
+        { label: t("readerAccountsCol"), m: "sub", html: accountsCell, sort: (r) => r.entries.length, csv: (r) => r.entries.map((e) => e.sekuritas).join(" | ") },
       ],
       rows: shown, sortBy: 3, limit: 100, csvName: `idx-5pct-${payload.reportDate || "file"}.csv`,
     });
@@ -154,9 +152,8 @@ export async function render(el, args, params, ctx) {
       <p class="help">${esc(t("readerHelp"))} <a href="${IDX_PAGE}" target="_blank" rel="noopener noreferrer">${esc(t("readerSource"))}</a></p></div>
     <label class="dropzone" id="dropzone" tabindex="0">
       <input type="file" id="reader-file" accept=".pdf,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
-      <span class="dz-icon" aria-hidden="true">⇪</span>
-      <strong>${esc(t("readerDrop"))}</strong>
-      <span class="muted">${esc(t("readerDropSub"))}</span>
+      <span class="btn primary">${esc(t("readerChoose"))}</span>
+      <span class="muted dz-touch">${esc(t("readerTypes"))}</span><span class="muted dz-mouse">${esc(t("readerOrDrop"))}</span>
     </label>
     <p class="reader-status" id="reader-status" role="status" aria-live="polite"></p>
     <div id="reader-out"></div>`;
@@ -202,5 +199,4 @@ export async function render(el, args, params, ctx) {
     if (file) handle(file);
   });
   if (last) drawResults(el, m);
-  else el.querySelector("#reader-out").innerHTML = emptyBox(t("readerPrivacy"));
 }

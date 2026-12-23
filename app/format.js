@@ -6,6 +6,9 @@ const nf = new Intl.NumberFormat("en-US");
 export const fmtInt = (n) => (n === null || n === undefined ? "–" : nf.format(n));
 export const fmtSigned = (n) => (n === null || n === undefined ? "–" : (n > 0 ? "+" : n < 0 ? "−" : "") + nf.format(Math.abs(n)));
 export const fmtPct = (p, digits = 2) => (p === null || p === undefined ? "–" : `${Number(p).toFixed(digits)}%`);
+// A share of a company. 0 or nothing means "not in the report", and the report
+// starts at 5%.
+export const fmtShare = (p) => (Number(p) > 0 ? fmtPct(p) : t("under5"));
 // Signed percentage points ("+1.25 pts").
 export const fmtPts = (p) => (p === null || p === undefined || Number.isNaN(p) ? "–"
   : `${p > 0 ? "+" : p < 0 ? "−" : ""}${Math.abs(p).toFixed(2)} ${t("ptsUnit")}`);
