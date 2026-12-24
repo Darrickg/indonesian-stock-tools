@@ -6,6 +6,7 @@ import { esc, fmtDate, setTickerNames } from "./format.js";
 import { view, loading, errorBox, showTip, hideTip } from "./ui.js";
 import { toggleStar } from "./store.js";
 import { parseHash } from "./route.js";
+import { otherMode, switchTheme, onSystemChange } from "./theme.js";
 
 const PAGES = {
   today: () => import("./pages/today.js"),
@@ -28,6 +29,14 @@ function applyStatic() {
   document.querySelectorAll("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
   document.querySelectorAll(".lang-btn").forEach((b) => b.classList.toggle("active", b.dataset.lang === getLang()));
   document.title = t("docTitle");
+  themeButton();
+}
+
+// The button names the mode it switches to.
+function themeButton() {
+  const b = document.getElementById("theme-btn");
+  if (!b) return; // an older cached page without the button
+  b.textContent = t(otherMode() === "dark" ? "themeDark" : "themeLight");
 }
 
 let current = 0;
@@ -62,6 +71,14 @@ document.querySelectorAll(".lang-btn").forEach((b) => b.addEventListener("click"
   status();
   route();
 }));
+
+document.getElementById("theme-btn")?.addEventListener("click", () => {
+  const to = otherMode();
+  switchTheme();
+  themeButton();
+  window.umami?.track("Theme switch", { to });
+});
+onSystemChange(themeButton);
 
 document.getElementById("search-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
