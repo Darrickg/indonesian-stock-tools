@@ -131,7 +131,7 @@ export async function render(el, args, params, ctx) {
     const date = { label: t("colDate"), cls: "num", m: "sub", html: (f) => `<a href="#/day/${esc(f.date)}">${esc(fmtDate(f.date))}</a>`, sort: (f) => f.date, csv: (f) => f.date };
     dataTable(out, preset === "streaks" ? {
       columns: [tickerCol(), holderCol(),
-        { label: t("colStreak"), cls: "r num", m: "main", html: (f) => `<span class="${f.rule === "buy_streak" ? "pos" : "neg"}">${f.rule === "buy_streak" ? "▲" : "▼"} ${esc(t("inRow", fmtInt(f.detail.length)))}</span>`, sort: (f) => f.detail.length || 0, csv: (f) => `${f.rule} ${f.detail.length}` },
+        { label: t("colStreak"), cls: "r num", m: "main", html: (f) => `<span class="${f.rule === "buy_streak" ? "pos" : "neg"}">${f.rule === "buy_streak" ? "▲" : "▼"} ${esc(t("inRow", fmtInt(f.detail.length)))}</span>`, sort: (f) => f.detail.length || 0, csv: (f) => `${f.rule === "buy_streak" ? "up" : "down"} ${f.detail.length}` },
         { label: t("colChange"), cls: "r num", m: "sub", html: (f) => esc(fmtSigned(f.detail.total_delta)), sort: (f) => Number(f.detail.total_delta) || 0 },
         { label: t("colRunSince"), cls: "num", m: "sub", html: (f) => esc(fmtDate(f.detail.since)), sort: (f) => f.detail.since },
         { ...date, label: t("colReached") },

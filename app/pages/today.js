@@ -1,9 +1,10 @@
 // Today: the latest (or a chosen) report day told as stories.
 import { t } from "../i18n.js";
 import { rpc, meta } from "../api.js";
-import { esc, fmtDate, fmtAgo, fmtInt, fmtSigned, fmtPct, fmtPts, signClass, stockLink, whaleLink, kindTag, evTag,
+import { esc, fmtDate, fmtAgo, fmtInt, fmtSigned, fmtPct, fmtPts, signClass, stockLink, whaleLink, kindTag, csvKind, evTag,
   ruleName, tickerName, eventPts, isTrade } from "../format.js";
 import { section, chips, dataTable, flagList, starButton, emptyBox } from "../ui.js";
+import { isOwnCompany, matchTransfers } from "../explain.js";
 import { beforeAfter } from "../charts/bars.js";
 import { activityTreemap } from "../charts/treemap.js";
 import { watchlist } from "../store.js";
@@ -24,7 +25,10 @@ function headline(e, pts) {
   const who = e.holder_name;
   if (e.kind === "new") return t("st_new", who, e.ticker, fmtPct(e.pct_after));
   if (e.kind === "exit") return t("st_exit", who, e.ticker);
-  const amount = pts !== null && Math.abs(pts) >= 0.01 ? `${Math.abs(pts).toFixed(2)} ${t("ptsUnit")}` : `${fmtInt(Math.abs(e.delta))} ${t("sharesUnit")}`;
+  // When the company's share count changed too, shares and percentage can go
+  // opposite ways; then only the share count matches the wording.
+  const agrees = pts !== null && Math.sign(pts) === Math.sign(e.delta);
+  const amount = agrees && Math.abs(pts) >= 0.01 ? `${Math.abs(pts).toFixed(2)} ${t("ptsUnit")}` : `${fmtInt(Math.abs(e.delta))} ${t("sharesUnit")}`;
   return t(e.kind === "buy" ? "st_buy" : "st_sell", who, e.ticker, amount, fmtPct(e.pct_after));
 }
 
@@ -78,6 +82,23 @@ function moveRow(e, { showTicker = false } = {}) {
     <span class="num muted">${e.kind === "exit" ? esc(t("leftList")) : `→ ${esc(fmtPct(e.pct_after))}`}</span></li>`;
 }
 
+const names = (list) => list.map((e) => e.holder_name).join(` ${t("and")} `);
+const matchText = (m) => t("ex_match", fmtInt(m.shares), names(m.from), names(m.to));
+
+// What the report does and doesn't say about a stock's changes that day.
+// inHead: the headline already tells the matching shares.
+function storyNotes(s, matches, inHead) {
+  const notes = inHead ? [] : matches.map((m) => `${matchText(m)}.`);
+  if (matches.length) notes.push(t("ex_why"));
+  const own = s.moves.find((e) => isOwnCompany(e.holder_name, tickerName(s.ticker)));
+  if (own) notes.push(t("ex_own", own.holder_name));
+  if (s.moves.some((e) => e.kind !== "new" && e.kind !== "exit" && e.delta * e.pts < 0 && Math.abs(e.pts) >= 0.005)) notes.push(t("ex_split"));
+  // On an exit the shares are no longer listed, so there is nothing to explain.
+  const nominees = s.moves.filter((e) => e !== own && e.kind !== "exit" && e.holder_kind === "nominee");
+  if (nominees.length) notes.push(nominees.length > 1 ? t("ex_nominees") : t("ex_nominee", nominees[0].holder_name));
+  return notes.length ? `<p class="story-note">${notes.map(esc).join(" ")}</p>` : "";
+}
+
 // Which way a story went, for its left bar. Tiny nets count as mixed.
 const dirClass = (net) => (net > 0.005 ? "dir-buy" : net < -0.005 ? "dir-sell" : "dir-mixed");
 
@@ -90,7 +111,9 @@ function storyCard(s) {
       <p class="headline">${esc(t("st_whale", s.holder_name, new Set(s.moves.map((e) => e.ticker)).size))}</p>
       <ul class="moves">${s.moves.slice(0, 8).map((e) => moveRow(e, { showTicker: true })).join("")}</ul></article>`;
   }
-  const head = s.moves.length === 1 ? headline(s.moves[0], s.moves[0].pts) : t("st_multi", s.ticker, s.moves.length, fmtPts(s.net));
+  const matches = matchTransfers(s.moves);
+  const allMatched = matches.length === 1 && matches[0].from.length + matches[0].to.length === s.moves.length;
+  const head = allMatched ? matchText(matches[0]) : s.moves.length === 1 ? headline(s.moves[0], s.moves[0].pts) : t("st_multi", s.ticker, s.moves.length, fmtPts(s.net));
   const badges = [
     s.control ? `<span class="badge control">${esc(t("st_control"))}</span>` : "",
     ...s.flags.filter((f) => f.rule !== "big_move" || s.moves.length > 1).slice(0, 4).map((f) => `<span class="badge sev-${esc(f.severity)}">${esc(ruleName(f.rule))}${f.detail && f.detail.length ? ` (${f.detail.length})` : ""}</span>`),
@@ -98,6 +121,7 @@ function storyCard(s) {
   return `<article class="story ${dirClass(s.net)}">
     <header><span class="story-ticker">${stockLink(s.ticker)}</span><span class="story-company">${esc(tickerName(s.ticker))}</span>${starButton("stock", s.ticker)}</header>
     <p class="headline">${esc(head)}</p>
+    ${storyNotes(s, matches, allMatched)}
     <ul class="moves">${s.moves.slice(0, 6).map((e) => moveRow(e)).join("")}${s.moves.length > 6 ? `<li class="muted">+${s.moves.length - 6}</li>` : ""}</ul>
     ${s.comp.before.length || s.comp.after.length ? beforeAfter(s.comp.before, s.comp.after) : ""}
     ${badges ? `<div class="badges">${badges}</div>` : ""}</article>`;
@@ -211,7 +235,7 @@ export async function render(el, args, params, ctx) {
   const columns = [
     { label: t("colTicker"), html: (e) => stockLink(e.ticker), sort: (e) => e.ticker, csv: (e) => e.ticker },
     { label: t("colHolder"), html: (e) => `${whaleLink(e.holder_id, e.holder_name)} ${kindTag(e.holder_kind)}`, sort: (e) => e.holder_name, csv: (e) => e.holder_name },
-    { label: t("colKind"), html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => e.kind },
+    { label: t("colKind"), html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => csvKind(e.kind) },
     { label: t("colChange"), cls: "r num", html: (e) => `<span class="${signClass(isTrade(e.kind) ? e.delta : 0)}"${e.note ? ` data-tip="${esc(e.note)}"` : ""}>${e.kind === "shuffle" ? `⇄ ${esc(fmtInt(e.moved))}` : esc(fmtSigned(e.delta))}</span>`,
       sort: (e) => (e.kind === "shuffle" ? e.moved : e.delta), csv: (e) => (e.kind === "shuffle" ? e.moved : e.delta) },
     { label: t("colPctMove"), cls: "r num", html: (e) => (e.kind === "exit" && e.pct_after === null ? `${esc(fmtPct(e.pct_before))} → <span class="muted">${esc(t("leftList"))}</span>` : `${esc(fmtPct(e.pct_before))} → ${esc(fmtPct(e.pct_after))}`),

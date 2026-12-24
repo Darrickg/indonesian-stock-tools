@@ -1,7 +1,7 @@
 // Whale page: portfolio, holdings over time, activity, co-holders, names.
 import { t } from "../i18n.js";
 import { rpc, meta } from "../api.js";
-import { esc, fmtDate, fmtInt, fmtSigned, fmtPct, fmtPts, signClass, whaleLink, stockLink, kindTag, evTag, eventPts, isTrade, tickerName } from "../format.js";
+import { esc, fmtDate, fmtInt, fmtSigned, fmtPct, fmtPts, signClass, whaleLink, stockLink, kindTag, csvKind, evTag, eventPts, isTrade, tickerName } from "../format.js";
 import { section, dataTable, flagList, starButton, emptyBox } from "../ui.js";
 import { holdingsGantt, activityCalendar } from "../charts/timeline.js";
 
@@ -107,7 +107,7 @@ export async function render(el, args, params, ctx) {
     columns: [
       { label: t("colDate"), cls: "num", html: (e) => esc(fmtDate(e.date)), sort: (e) => e.date, csv: (e) => e.date },
       { label: t("colTicker"), html: (e) => stockLink(e.ticker), sort: (e) => e.ticker, csv: (e) => e.ticker },
-      { label: t("colKind"), html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => e.kind },
+      { label: t("colKind"), html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => csvKind(e.kind) },
       { label: t("colChange"), cls: "r num", html: (e) => `<span class="${signClass(isTrade(e.kind) ? e.delta : 0)}">${e.kind === "shuffle" ? `⇄ ${esc(fmtInt(e.moved))}` : esc(fmtSigned(e.delta))}</span>`, sort: (e) => e.delta, csv: (e) => e.delta },
       { label: t("colPctMove"), cls: "r num", html: (e) => `${esc(fmtPct(e.pct_before))} → ${e.kind === "exit" && e.pct_after === null ? `<span class="muted">${esc(t("leftList"))}</span>` : esc(fmtPct(e.pct_after))}`, csv: (e) => `${e.pct_before ?? ""} -> ${e.pct_after ?? ""}` },
       { label: t("colPts"), cls: "r num", html: (e) => `<span class="${signClass(eventPts(e))}">${esc(fmtPts(eventPts(e)))}</span>`, sort: (e) => eventPts(e), csv: (e) => eventPts(e) },
