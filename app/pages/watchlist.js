@@ -1,7 +1,7 @@
 // Watchlist: starred stocks and whales (this browser only) and their recent activity.
 import { t } from "../i18n.js";
 import { rpc } from "../api.js";
-import { esc, fmtDate, fmtInt, fmtPct, fmtShare, fmtPts, fmtSigned, signClass, stockLink, whaleLink, evTag, kindTag, tickerName, eventPts, isTrade } from "../format.js";
+import { esc, fmtDate, fmtInt, fmtPct, fmtShare, fmtPts, fmtSigned, signClass, stockLink, whaleLink, csvKind, evTag, kindTag, tickerName, eventPts, isTrade } from "../format.js";
 import { section, dataTable, starButton } from "../ui.js";
 import { watchlist } from "../store.js";
 
@@ -68,7 +68,7 @@ export async function render(el, args, params, ctx) {
       { label: t("colDate"), cls: "num", m: "sub", html: (e) => `<a href="#/day/${esc(e.date)}">${esc(fmtDate(e.date))}</a>`, sort: (e) => e.date, csv: (e) => e.date },
       { label: t("colTicker"), m: "lead", html: (e) => stockLink(e.ticker), sort: (e) => e.ticker, csv: (e) => e.ticker },
       { label: t("colHolder"), m: "name", html: (e) => `${whaleLink(e.holder_id, e.holder_name)} ${kindTag(e.holder_kind)}`, sort: (e) => e.holder_name, csv: (e) => e.holder_name },
-      { label: t("colType"), m: "sub", html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => e.kind },
+      { label: t("colType"), m: "sub", html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => csvKind(e.kind) },
       { label: t("colFromTo"), cls: "r num", m: "sub", html: (e) => `${esc(shareBefore(e))} → ${esc(shareAfter(e))}`, csv: (e) => `${e.pct_before ?? ""} -> ${e.pct_after ?? ""}` },
       { label: t("colChanged"), cls: "r num", m: "main", html: change, sort: (e) => eventPts(e), csv: (e) => (gone(e) ? "" : eventPts(e)) },
     ],

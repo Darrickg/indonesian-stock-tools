@@ -10,7 +10,7 @@ const SITE = process.env.TRACKER_URL || "https://darrickg.github.io/indonesian-s
 const TEXT = {
   id: {
     title: (d) => `🐋 Intipaus — ${d}`,
-    summary: (n) => `${n.events} perubahan · ${n.new} paus baru · ${n.exit} keluar · ${n.buy} beli · ${n.sell} jual`,
+    summary: (n) => `${n.events} perubahan · ${n.new} paus baru · ${n.exit} keluar · ${n.buy} naik · ${n.sell} turun`,
     top: "Sorotan:",
     none: "Tidak ada sorotan hari ini.",
     more: (n) => `…dan ${n} lainnya`,
@@ -18,7 +18,7 @@ const TEXT = {
   },
   en: {
     title: (d) => `🐋 Intipaus — ${d}`,
-    summary: (n) => `${n.events} changes · ${n.new} new whales · ${n.exit} exits · ${n.buy} buys · ${n.sell} sells`,
+    summary: (n) => `${n.events} changes · ${n.new} new whales · ${n.exit} exits · ${n.buy} up · ${n.sell} down`,
     top: "Worth a look:",
     none: "No flags today.",
     more: (n) => `…and ${n} more`,

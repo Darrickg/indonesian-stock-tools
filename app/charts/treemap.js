@@ -1,5 +1,5 @@
 // Treemap of the day's whale activity: tile size = percentage points that
-// changed hands, colour = net buying (blue) or selling (red).
+// stakes changed by, colour = whales hold more (blue) or less (red) in total.
 import { t } from "../i18n.js";
 import { esc, fmtPts, tickerName } from "../format.js";
 import { showTip, hideTip } from "../ui.js";
@@ -7,6 +7,7 @@ import { loadD3 } from "./d3.js";
 
 const bucket = (net) => {
   const a = Math.abs(net);
+  if (a < 0.005) return "mixed"; // shows as 0.00
   const lvl = a >= 3 ? 3 : a >= 1 ? 2 : 1;
   return net > 0 ? `buy-${lvl}` : net < 0 ? `sell-${lvl}` : "mixed";
 };

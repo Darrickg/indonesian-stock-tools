@@ -1,9 +1,10 @@
 // Stock page: concentration, ownership over time, whales, custodians, history.
 import { t } from "../i18n.js";
 import { rpc, meta } from "../api.js";
-import { esc, fmtDate, fmtInt, fmtSigned, fmtPct, fmtPts, signClass, whaleLink, stockLink, kindTag, evTag, eventPts, isTrade, ts } from "../format.js";
+import { esc, fmtDate, fmtInt, fmtSigned, fmtPct, fmtPts, signClass, whaleLink, stockLink, kindTag, csvKind, evTag, eventPts, isTrade, ts } from "../format.js";
 import { section, dataTable, flagList, starButton, emptyBox, chips } from "../ui.js";
 import { concentrationMeter, sparkline, slotColor } from "../charts/bars.js";
+import { matchTransfers } from "../explain.js";
 import { stackedOwnership } from "../charts/stacked.js";
 
 const CHARTED = 7;
@@ -54,6 +55,16 @@ export async function render(el, args, params, ctx) {
   }
 
   const events = data.events;
+  // Changes where the same number of shares left one holder and turned up with
+  // another in the same report.
+  const matched = new Map();
+  for (const date of new Set(events.map((e) => e.date))) {
+    for (const m of matchTransfers(events.filter((e) => e.date === date))) {
+      const names = (list) => list.map((e) => hname(e.holder_id)).join(` ${t("and")} `);
+      for (const e of m.from) matched.set(e, t("ex_to", names(m.to)));
+      for (const e of m.to) matched.set(e, t("ex_from", names(m.from)));
+    }
+  }
   const firstDay = data.positions.length ? data.positions[0][1] : m.dates[0];
   const allDays = m.dates.filter((d) => d >= firstDay);
   const range = params.get("range") || "1y";
@@ -97,7 +108,7 @@ export async function render(el, args, params, ctx) {
         <span><span class="mark-key up">▲</span>${esc(t("ev_buy"))}</span><span><span class="mark-key down">▼</span>${esc(t("ev_sell"))}</span></div>`,
       { help: t("compositionHelp") })}
     ${section(t("holdersNow"), '<div id="holders-table"></div>', { count: current.length })}
-    ${section(t("timeline"), '<div id="events-table"></div>', { count: events.length })}
+    ${section(t("timeline"), '<div id="events-table"></div>', { count: events.length, help: matched.size ? t("timelineHelp") : "" })}
     ${relatedRows.length ? section(t("related"), `<ul class="related">${relatedRows.slice(0, 40).map((r) => `<li>${stockLink(r.tk)}
       <span class="muted">${r.list.map((x) => `${esc(hname(x.hid))} ${fmtPct(x.pct, 1)}`).join(", ")}</span></li>`).join("")}</ul>`, { count: relatedRows.length }) : ""}`;
 
@@ -136,12 +147,13 @@ export async function render(el, args, params, ctx) {
   dataTable(el.querySelector("#events-table"), {
     columns: [
       { label: t("colDate"), cls: "num", html: (e) => (data.sources[e.date] ? `<a href="${esc(data.sources[e.date])}" target="_blank" rel="noopener" title="${esc(t("sourceFile"))}">${esc(fmtDate(e.date))}</a>` : esc(fmtDate(e.date))), sort: (e) => e.date, csv: (e) => e.date },
-      { label: t("colHolder"), html: (e) => whaleLink(e.holder_id, hname(e.holder_id)), sort: (e) => hname(e.holder_id), csv: (e) => hname(e.holder_id) },
-      { label: t("colKind"), html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => e.kind },
+      { label: t("colHolder"), html: (e) => `${whaleLink(e.holder_id, hname(e.holder_id))}${matched.has(e) ? `<div class="ev-match">${esc(matched.get(e))}</div>` : ""}`, sort: (e) => hname(e.holder_id), csv: (e) => hname(e.holder_id) },
+      { label: t("colKind"), html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => csvKind(e.kind) },
       { label: t("colChange"), cls: "r num", html: (e) => `<span class="${signClass(isTrade(e.kind) ? e.delta : 0)}"${e.note ? ` data-tip="${esc(e.note)}"` : ""}>${e.kind === "shuffle" ? `⇄ ${esc(fmtInt(e.moved))}` : esc(fmtSigned(e.delta))}</span>`, sort: (e) => e.delta, csv: (e) => e.delta },
       { label: t("colPctMove"), cls: "r num", html: (e) => `${esc(fmtPct(e.pct_before))} → ${e.kind === "exit" && e.pct_after === null ? `<span class="muted">${esc(t("leftList"))}</span>` : esc(fmtPct(e.pct_after))}`, csv: (e) => `${e.pct_before ?? ""} -> ${e.pct_after ?? ""}` },
       { label: t("colPts"), cls: "r num", html: (e) => `<span class="${signClass(eventPts(e))}">${esc(fmtPts(eventPts(e)))}</span>`, sort: (e) => eventPts(e), csv: (e) => eventPts(e) },
     ],
     rows: events, sortBy: 0, limit: 25, csvName: `idx-5pct-${ticker}-history.csv`,
+    csvExtra: [{ label: t("colNote"), csv: (e) => matched.get(e) || "" }],
   });
 }

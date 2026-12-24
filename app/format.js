@@ -11,7 +11,7 @@ export const fmtPct = (p, digits = 2) => (p === null || p === undefined ? "–" 
 export const fmtShare = (p) => (Number(p) > 0 ? fmtPct(p) : t("under5"));
 // Signed percentage points ("+1.25 pts").
 export const fmtPts = (p) => (p === null || p === undefined || Number.isNaN(p) ? "–"
-  : `${p > 0 ? "+" : p < 0 ? "−" : ""}${Math.abs(p).toFixed(2)} ${t("ptsUnit")}`);
+  : `${p >= 0.005 ? "+" : p <= -0.005 ? "−" : ""}${Math.abs(p).toFixed(2)} ${t("ptsUnit")}`);
 export function fmtCompact(n) {
   if (n === null || n === undefined) return "–";
   const a = Math.abs(n);
@@ -42,6 +42,8 @@ export const stockLink = (tk) => `<a class="ticker" href="#/stock/${esc(tk)}"${t
 export const whaleLink = (id, name) => (id === null || id === undefined ? esc(name || "–") : `<a class="whale" href="#/whale/${esc(id)}">${esc(name || `#${id}`)}</a>`);
 export const kindTag = (k) => `<span class="kind kind-${esc(k || "unknown")}"${k === "nominee" ? ` title="${esc(t("nomineeHelp"))}"` : ""}>${esc(t(`kind_${k || "unknown"}`))}</span>`;
 export const evTag = (k) => `<span class="ev ev-${esc(k)}">${esc(t(`ev_${k}`))}</span>`;
+// The CSV uses the same words as the site, in English.
+export const csvKind = (k) => ({ buy: "up", sell: "down" }[k] || k);
 export const sevBadge = (s) => `<span class="sev sev-${esc(s)}">${esc(t(`sev_${s}`))}</span>`;
 export const ruleName = (r) => t(`rule_${r}`);
 
