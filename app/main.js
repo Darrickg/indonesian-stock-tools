@@ -39,7 +39,11 @@ function themeButton() {
   b.textContent = t(otherMode() === "dark" ? "themeDark" : "themeLight");
 }
 
+// Counts in Umami. Never send which stock, holder or star it was.
+const count = (event, data) => window.umami?.track(event, data);
+
 let current = 0;
+let opened = "";
 async function route() {
   const id = ++current;
   const ctx = { isCurrent: () => id === current };
@@ -49,6 +53,11 @@ async function route() {
   if (LEGACY_PRESET[page]) args = [LEGACY_PRESET[page]];
   page = ALIASES[page] || page;
   if (!PAGES[page]) page = "today";
+  // One count per stock or whale opened, not per filter change or language switch.
+  const target = `${page}/${args[0] || ""}`;
+  if (target !== opened && page === "stock") count("Open stock page");
+  if (target !== opened && page === "whale") count("Open whale page");
+  opened = target;
   document.querySelectorAll(".tabs a[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === page));
   hideTip();
   const el = view();
@@ -66,6 +75,7 @@ async function route() {
 
 // ---------- global wiring ----------
 document.querySelectorAll(".lang-btn").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.lang !== getLang()) count("Language switch", { to: b.dataset.lang });
   setLang(b.dataset.lang);
   applyStatic();
   status();
@@ -76,7 +86,7 @@ document.getElementById("theme-btn")?.addEventListener("click", () => {
   const to = otherMode();
   switchTheme();
   themeButton();
-  window.umami?.track("Theme switch", { to });
+  count("Theme switch", { to });
 });
 onSystemChange(themeButton);
 
@@ -100,6 +110,7 @@ document.addEventListener("click", (ev) => {
   star.setAttribute("aria-pressed", String(on));
   star.textContent = on ? "★" : "☆";
   star.title = t(on ? "unstar" : "star");
+  if (on) count("Star added", { type: star.dataset.star });
 });
 
 // Any element with data-tip gets the shared tooltip.
