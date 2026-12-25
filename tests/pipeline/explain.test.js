@@ -27,6 +27,25 @@ test("unclear cases are not matched", async () => {
   assert.deepStrictEqual(matchTransfers([ev(1, -100, "adjust"), ev(2, 100)]), []);
 });
 
+test("matches are looked up per change across stocks and reports", async () => {
+  const { matchesByEvent } = await load();
+  const at = (date, ticker, e) => ({ ...e, date, ticker });
+  const a = at("2026-12-10", "AAAA", ev(1, -500));
+  const b = at("2026-12-10", "AAAA", ev(2, 500));
+  // The same count in another stock or another report is no match.
+  const other = [at("2026-12-10", "BBBB", ev(3, 500)), at("2026-12-11", "AAAA", ev(4, 500))];
+  const found = matchesByEvent([a, ...other, b]);
+  assert.strictEqual(found.size, 2);
+  assert.deepStrictEqual(found.get(a), { out: true, others: [b], plus: [] });
+  assert.deepStrictEqual(found.get(b), { out: false, others: [a], plus: [] });
+
+  // Two holders whose shares only agree with the third when added up.
+  const [c, d, e] = [ev(5, -300), ev(6, -200), ev(7, 500)];
+  const sum = matchesByEvent([c, d, e]);
+  assert.deepStrictEqual(sum.get(c), { out: true, others: [e], plus: [d] });
+  assert.deepStrictEqual(sum.get(e), { out: false, others: [c, d], plus: [] });
+});
+
 test("a listed company holding its own shares is recognised by its full name only", async () => {
   const { isOwnCompany } = await load();
   assert.ok(isOwnCompany("PT INDO TAMBANGRAYA MEGAH TBK", "INDO TAMBANGRAYA MEGAH Tbk, PT"));

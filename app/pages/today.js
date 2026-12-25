@@ -3,8 +3,8 @@ import { t } from "../i18n.js";
 import { rpc, meta } from "../api.js";
 import { esc, fmtDate, fmtAgo, fmtInt, fmtSigned, fmtPct, fmtPts, signClass, stockLink, whaleLink, kindTag, csvKind, evTag,
   ruleName, tickerName, eventPts, isTrade } from "../format.js";
-import { section, chips, dataTable, flagList, starButton, emptyBox } from "../ui.js";
-import { isOwnCompany, matchTransfers } from "../explain.js";
+import { section, chips, dataTable, flagList, starButton, emptyBox, matchNote, matchLine } from "../ui.js";
+import { isOwnCompany, matchTransfers, matchesByEvent } from "../explain.js";
 import { beforeAfter } from "../charts/bars.js";
 import { activityTreemap } from "../charts/treemap.js";
 import { watchlist } from "../store.js";
@@ -76,10 +76,10 @@ export function buildStories(events, flags, comp) {
   return [...stockStories, ...whaleStories].sort((a, b) => b.score - a.score);
 }
 
-function moveRow(e, { showTicker = false } = {}) {
+function moveRow(e, { showTicker = false, note = "" } = {}) {
   return `<li><span class="mv-who">${showTicker ? stockLink(e.ticker) : `${whaleLink(e.holder_id, e.holder_name)} ${e.holder_kind === "nominee" ? kindTag("nominee") : ""}`}</span>
     ${evTag(e.kind)}<span class="num ${signClass(e.pts ?? e.delta)}">${e.pts !== null && Math.abs(e.pts) >= 0.005 ? esc(fmtPts(e.pts)) : `${esc(fmtSigned(e.delta))} ${esc(t("sharesUnit"))}`}</span>
-    <span class="num muted">${e.kind === "exit" ? esc(t("leftList")) : `→ ${esc(fmtPct(e.pct_after))}`}</span></li>`;
+    <span class="num muted">${e.kind === "exit" ? esc(t("leftList")) : `→ ${esc(fmtPct(e.pct_after))}`}</span>${matchLine(note)}</li>`;
 }
 
 const names = (list) => list.map((e) => e.holder_name).join(` ${t("and")} `);
@@ -102,14 +102,14 @@ function storyNotes(s, matches, inHead) {
 // Which way a story went, for its left bar. Tiny nets count as mixed.
 const dirClass = (net) => (net > 0.005 ? "dir-buy" : net < -0.005 ? "dir-sell" : "dir-mixed");
 
-function storyCard(s) {
+function storyCard(s, noteOf) {
   if (s.type === "whale") {
     const net = s.moves.reduce((sum, e) => sum + (e.pts || 0), 0);
     return `<article class="story whale-story ${dirClass(net)}">
       <header><span class="story-kicker">${esc(t("rule_spree"))}</span>${starButton("whale", s.holder_id, s.holder_name)}</header>
       <h3>${whaleLink(s.holder_id, s.holder_name)}</h3>
       <p class="headline">${esc(t("st_whale", s.holder_name, new Set(s.moves.map((e) => e.ticker)).size))}</p>
-      <ul class="moves">${s.moves.slice(0, 8).map((e) => moveRow(e, { showTicker: true })).join("")}</ul></article>`;
+      <ul class="moves">${s.moves.slice(0, 8).map((e) => moveRow(e, { showTicker: true, note: noteOf(e) })).join("")}</ul></article>`;
   }
   const matches = matchTransfers(s.moves);
   const allMatched = matches.length === 1 && matches[0].from.length + matches[0].to.length === s.moves.length;
@@ -151,6 +151,11 @@ export async function render(el, args, params, ctx) {
     const c = comp.get(e.ticker);
     if (!c.before.some((x) => String(x.id) === String(e.holder_id))) c.before.push({ id: e.holder_id, name: e.holder_name, kind: e.holder_kind, pct: Number(e.pct_before) });
   }
+  // Matching shares per change, by stock and holder (one change each a day).
+  const changeKey = (e) => `${e.ticker}|${e.holder_id}`;
+  const matched = new Map([...matchesByEvent(events)].map(([e, m]) => [changeKey(e), matchNote(m)]));
+  const noteOf = (e) => matched.get(changeKey(e)) || "";
+  const card = (s) => storyCard(s, noteOf);
   const stories = buildStories(events, data.flags, comp);
   const trades = events.filter((e) => isTrade(e.kind));
   const house = events.filter((e) => !isTrade(e.kind));
@@ -191,8 +196,8 @@ export async function render(el, args, params, ctx) {
       <span class="num ${signClass(eventPts(e))}">${esc(fmtPts(eventPts(e)))}</span></li>`).join("")}</ul>` : `<p class="muted">${esc(t("watchNothing"))}</p>`, { cls: "watch-card" }) : ""}
     <div class="today-grid">
       <div class="today-main">
-        ${section(t("storiesTitle"), stories.length ? `<div class="stories">${stories.slice(0, STORY_LIMIT).map(storyCard).join("")}</div>
-          ${stories.length > STORY_LIMIT ? `<details class="more"><summary>${esc(t("showAll", stories.length))}</summary><div class="stories">${stories.slice(STORY_LIMIT).map(storyCard).join("")}</div></details>` : ""}` : emptyBox(),
+        ${section(t("storiesTitle"), stories.length ? `<div class="stories">${stories.slice(0, STORY_LIMIT).map(card).join("")}</div>
+          ${stories.length > STORY_LIMIT ? `<details class="more"><summary>${esc(t("showAll", stories.length))}</summary><div class="stories">${stories.slice(STORY_LIMIT).map(card).join("")}</div></details>` : ""}` : emptyBox(),
           { help: t("storiesHelp"), count: stories.length, cls: "plain" })}
       </div>
       <aside class="today-side">
@@ -206,7 +211,8 @@ export async function render(el, args, params, ctx) {
     ${section(t("allChanges"), `<div class="filters">${chips("kind", [["all", t("all")], ...["buy", "sell", "new", "exit", "shuffle", "adjust"]
       .filter((k) => events.some((e) => e.kind === k)).map((k) => [k, t(`ev_${k}`)])], "all")}
       <select id="holder-kind" aria-label="${esc(t("holderKind"))}"><option value="">${esc(t("allKinds"))}</option>${["person", "company", "fund", "government", "nominee"]
-        .map((k) => `<option value="${k}">${esc(t(`kind_${k}`))}</option>`).join("")}</select></div><div id="all-table"></div>`, { count: events.length })}`;
+        .map((k) => `<option value="${k}">${esc(t(`kind_${k}`))}</option>`).join("")}</select></div><div id="all-table"></div>`,
+      { count: events.length, help: matched.size ? t("timelineHelp") : "" })}`;
 
   // Date picker: nearest report day on or before the chosen date.
   el.querySelector("#day-pick").addEventListener("change", (ev) => {
@@ -234,7 +240,7 @@ export async function render(el, args, params, ctx) {
   const tableEl = el.querySelector("#all-table");
   const columns = [
     { label: t("colTicker"), html: (e) => stockLink(e.ticker), sort: (e) => e.ticker, csv: (e) => e.ticker },
-    { label: t("colHolder"), html: (e) => `${whaleLink(e.holder_id, e.holder_name)} ${kindTag(e.holder_kind)}`, sort: (e) => e.holder_name, csv: (e) => e.holder_name },
+    { label: t("colHolder"), html: (e) => `${whaleLink(e.holder_id, e.holder_name)} ${kindTag(e.holder_kind)}${matchLine(noteOf(e))}`, sort: (e) => e.holder_name, csv: (e) => e.holder_name },
     { label: t("colKind"), html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => csvKind(e.kind) },
     { label: t("colChange"), cls: "r num", html: (e) => `<span class="${signClass(isTrade(e.kind) ? e.delta : 0)}"${e.note ? ` data-tip="${esc(e.note)}"` : ""}>${e.kind === "shuffle" ? `⇄ ${esc(fmtInt(e.moved))}` : esc(fmtSigned(e.delta))}</span>`,
       sort: (e) => (e.kind === "shuffle" ? e.moved : e.delta), csv: (e) => (e.kind === "shuffle" ? e.moved : e.delta) },
@@ -245,6 +251,7 @@ export async function render(el, args, params, ctx) {
   const drawTable = () => dataTable(tableEl, {
     columns, rows: events.filter((e) => (kind === "all" || e.kind === kind) && (!hkind || e.holder_kind === hkind)),
     sortBy: 5, limit: 40, csvName: `idx-5pct-changes-${day.report_date}.csv`,
+    csvExtra: [{ label: t("colNote"), csv: noteOf }],
   });
   el.querySelectorAll('[data-chip="kind"]').forEach((c) => c.addEventListener("click", () => {
     kind = c.dataset.value;

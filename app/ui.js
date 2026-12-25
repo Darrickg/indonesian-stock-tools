@@ -101,7 +101,19 @@ export function dataTable(el, { columns, rows, sortBy = null, desc = true, limit
     }
   };
   draw();
+  return draw; // redraws with the reader's sorting kept
 }
+
+// ---------- matching shares ----------
+// The line under a change whose shares turned up with, or came from, another
+// holder in the same report. m comes from matchesByEvent in explain.js.
+export function matchNote(m, nameOf = (e) => e.holder_name) {
+  if (!m) return "";
+  const names = (list) => list.map(nameOf).join(` ${t("and")} `);
+  if (m.plus.length) return t(m.out ? "ex_to_sum" : "ex_from_sum", names(m.others), names(m.plus));
+  return t(`${m.out ? "ex_to" : "ex_from"}${m.others.length > 1 ? "_all" : ""}`, names(m.others));
+}
+export const matchLine = (note) => (note ? `<div class="ev-match">${esc(note)}</div>` : "");
 
 // ---------- flags ----------
 const SEV = { high: 0, notable: 1, info: 2 };

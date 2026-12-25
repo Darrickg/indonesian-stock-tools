@@ -45,3 +45,24 @@ export function matchTransfers(events) {
   }
   return out;
 }
+
+// The same matches looked up per change, for tables: event -> { out, others, plus }.
+// out is true when the shares left this holder; others are the changes on the
+// other side, plus the changes on this side it has to be added to for the
+// counts to agree. Takes any mix of stocks and reports.
+export function matchesByEvent(events) {
+  const groups = new Map();
+  for (const e of events) {
+    const key = `${e.date || ""}|${e.ticker || ""}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  const found = new Map();
+  for (const list of groups.values()) {
+    for (const m of matchTransfers(list)) {
+      for (const e of m.from) found.set(e, { out: true, others: m.to, plus: m.from.filter((x) => x !== e) });
+      for (const e of m.to) found.set(e, { out: false, others: m.from, plus: m.to.filter((x) => x !== e) });
+    }
+  }
+  return found;
+}
