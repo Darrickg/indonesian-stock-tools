@@ -2,7 +2,8 @@
 import { t } from "../i18n.js";
 import { rpc, meta } from "../api.js";
 import { esc, fmtDate, fmtInt, fmtSigned, fmtPct, fmtPts, signClass, whaleLink, stockLink, kindTag, csvKind, evTag, eventPts, isTrade, tickerName } from "../format.js";
-import { section, dataTable, flagList, starButton, emptyBox } from "../ui.js";
+import { section, dataTable, flagList, starButton, emptyBox, matchNote, matchLine } from "../ui.js";
+import { matchesByEvent } from "../explain.js";
 import { holdingsGantt, activityCalendar } from "../charts/timeline.js";
 
 const GANTT_ROWS = 30;
@@ -72,7 +73,7 @@ export async function render(el, args, params, ctx) {
       ${section(t("flagsTitle"), flagList(data.flags.map((f) => ({ ...f, holder_name: h.display_name })), { showDate: true, limit: 6 }), { count: data.flags.length })}
     </div>
     ${coRows.length ? section(t("coHolders"), '<div id="co-table"></div>', { help: t("coHoldersHelp"), count: coRows.length }) : ""}
-    ${section(t("timeline"), '<div id="events-table"></div>', { count: data.events.length })}
+    ${section(t("timeline"), `<p class="help" id="events-help" hidden>${esc(t("timelineHelp"))}</p><div id="events-table"></div>`, { count: data.events.length })}
     ${section(t("namesUsed"), `<div id="names-table"></div>
       ${data.aliases.length ? `<details class="more"><summary>${esc(t("matching"))} (${data.aliases.length})</summary><p class="help">${esc(t("matchHelp"))}</p>
         <ul class="aliases">${data.aliases.map(([key, reason, on, detail]) => `<li><span class="num muted">${esc(fmtDate(on))}</span> ${esc(key)}
@@ -103,17 +104,32 @@ export async function render(el, args, params, ctx) {
     });
   }
 
-  dataTable(el.querySelector("#events-table"), {
+  // Notes about matching shares, filled in below once the request returns.
+  let matched = new Map();
+  const changeKey = (e) => `${e.date}|${e.ticker}`;
+  const note = (e) => (isTrade(e.kind) ? matchNote(matched.get(changeKey(e))) : "");
+  const redrawEvents = dataTable(el.querySelector("#events-table"), {
     columns: [
       { label: t("colDate"), cls: "num", html: (e) => esc(fmtDate(e.date)), sort: (e) => e.date, csv: (e) => e.date },
-      { label: t("colTicker"), html: (e) => stockLink(e.ticker), sort: (e) => e.ticker, csv: (e) => e.ticker },
+      { label: t("colTicker"), html: (e) => `${stockLink(e.ticker)}${matchLine(note(e))}`, sort: (e) => e.ticker, csv: (e) => e.ticker },
       { label: t("colKind"), html: (e) => evTag(e.kind), sort: (e) => e.kind, csv: (e) => csvKind(e.kind) },
       { label: t("colChange"), cls: "r num", html: (e) => `<span class="${signClass(isTrade(e.kind) ? e.delta : 0)}">${e.kind === "shuffle" ? `⇄ ${esc(fmtInt(e.moved))}` : esc(fmtSigned(e.delta))}</span>`, sort: (e) => e.delta, csv: (e) => e.delta },
       { label: t("colPctMove"), cls: "r num", html: (e) => `${esc(fmtPct(e.pct_before))} → ${e.kind === "exit" && e.pct_after === null ? `<span class="muted">${esc(t("leftList"))}</span>` : esc(fmtPct(e.pct_after))}`, csv: (e) => `${e.pct_before ?? ""} -> ${e.pct_after ?? ""}` },
       { label: t("colPts"), cls: "r num", html: (e) => `<span class="${signClass(eventPts(e))}">${esc(fmtPts(eventPts(e)))}</span>`, sort: (e) => eventPts(e), csv: (e) => eventPts(e) },
     ],
     rows: data.events, sortBy: 0, limit: 25, csvName: `idx-5pct-holder-${h.id}-history.csv`,
+    csvExtra: [{ label: t("colNote"), csv: note }],
   });
+  // The other holders' changes come from their own request, so the page doesn't
+  // wait for it and still works if it fails.
+  if (data.events.length) {
+    rpc("api_whale_peers", { hid: id }).then((peers) => {
+      matched = new Map([...matchesByEvent(peers)].filter(([e]) => Number(e.holder_id) === id).map(([e, m]) => [changeKey(e), m]));
+      if (!matched.size || !ctx.isCurrent()) return;
+      el.querySelector("#events-help").hidden = false;
+      redrawEvents();
+    }).catch(() => {});
+  }
 
   dataTable(el.querySelector("#names-table"), {
     columns: [
