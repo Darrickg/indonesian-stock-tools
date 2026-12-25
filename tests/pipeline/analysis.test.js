@@ -103,7 +103,7 @@ test("crowd needs 3 holders moving the same way, spree needs 3 tickers", () => {
   assert.ok(flagsFor([ev({})], { window }).some((f) => f.rule === "crowd_buy" && f.ticker === "ABCD"));
   assert.ok(!flagsFor([ev({})], { window: window.slice(0, 1) }).some((f) => f.rule === "crowd_buy"));
 
-  const spreeWindow = [ev({ ticker: "EFGH" }), ev({ ticker: "IJKL", kind: "sell", delta: -5 })];
+  const spreeWindow = [ev({ ticker: "EFGH" }), ev({ ticker: "IJKL", kind: "sell", delta: -5, pct_after: 9.95 })];
   assert.ok(flagsFor([ev({})], { window: spreeWindow }).some((f) => f.rule === "spree" && f.holder_id === 1));
 });
 
@@ -170,4 +170,19 @@ test("fixPercentages leaves a reverse split alone and needs two distinct holders
   assert.strictEqual(fixed.length, 1);
   assert.ok(Math.abs(glitch[1].pct - 12.18) < 0.02, glitch[1].pct);
   assert.strictEqual(glitch[0].pct, 84.51);
+});
+
+test("stored titles say what the report shows, never that somebody bought or sold", () => {
+  const streaks = new Map([["1|ABCD", { dir: "sell", length: 2, total: -200, start: "2026-11-24", last: "2026-11-25" }]]);
+  const drop = ev({ kind: "sell", delta: -300, shares_after: 700, pct_before: 10, pct_after: 7 });
+  const flags = [
+    ...flagsFor([drop], { streaks }),
+    ...flagsFor([ev({ kind: "exit", delta: -1000, shares_after: 0, pct_after: null })]),
+    ...flagsFor([1, 2, 3].map((id) => ev({ holder_id: id, kind: "sell", delta: -5, pct_after: 9.95 }))),
+  ];
+  const titles = Object.fromEntries(flags.map((f) => [f.rule, f.title]));
+  assert.strictEqual(titles.big_move, "PT A's stake in ABCD went down by 3.00 percentage points in one report");
+  assert.strictEqual(titles.exit, "PT A has no ABCD shares left");
+  assert.strictEqual(titles.crowd_sell, "3 whales had fewer ABCD shares at least once in 5 reports");
+  assert.ok(flags.every((f) => f.title && !/bought|sold|buying|selling|undefined|NaN/.test(f.title)));
 });

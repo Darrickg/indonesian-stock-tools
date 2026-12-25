@@ -3,6 +3,8 @@
 // Pure functions: events from one day's positions, and flags from events +
 // history. No database access, so they're easy to test.
 
+const { flagText } = require("../../app/flag-text.js");
+
 const RULES = {
   NEW_WHALE_LOOKBACK_DAYS: 90,
   STREAK_MIN: 3,
@@ -226,10 +228,6 @@ function advanceStreak(streaks, ev, date, prevDay) {
   return streak;
 }
 
-function fmtShares(n) {
-  return n === null || n === undefined ? "?" : Math.abs(n).toLocaleString("en-US");
-}
-
 // Flags for one report day.
 //   ctx.date, ctx.prevDay (previous ingested report day or null)
 //   ctx.events: today's events (with holder_name)
@@ -239,26 +237,23 @@ function fmtShares(n) {
 function computeFlags(ctx) {
   const { date, prevDay, events, lastHeld, streaks, window } = ctx;
   const flags = [];
-  const add = (rule, severity, ticker, holderId, title, detail) =>
-    flags.push({ rule, severity, ticker, holder_id: holderId, title, detail });
+  // The stored title is the site's own English text (app/flag-text.js), so
+  // there is one place for the wording.
+  const add = (rule, severity, ticker, holderId, who, detail) =>
+    flags.push({ rule, severity, ticker, holder_id: holderId, title: flagText({ rule, ticker, holder_name: who, detail }, "en"), detail });
 
   for (const ev of events) {
     const who = ev.holder_name || `holder ${ev.holder_id}`;
-    const pctTxt = ev.pct_after !== null && ev.pct_after !== undefined ? ` (${ev.pct_after.toFixed(2)}%)` : "";
 
     if (ev.kind === "new") {
       const held = lastHeld(ev.holder_id, ev.ticker);
       if (!held || held < addDays(date, -RULES.NEW_WHALE_LOOKBACK_DAYS)) {
-        add("new_whale", ev.pct_after >= 10 ? "high" : "notable", ev.ticker, ev.holder_id,
-          `${who} is a new 5%+ holder of ${ev.ticker}${pctTxt}`,
+        add("new_whale", ev.pct_after >= 10 ? "high" : "notable", ev.ticker, ev.holder_id, who,
           { shares: ev.shares_after, pct: ev.pct_after, previously_held_until: held });
       }
     }
     if (ev.kind === "exit") {
-      add("exit", ev.delta === null ? "info" : "notable", ev.ticker, ev.holder_id,
-        ev.delta === null
-          ? `${who} dropped off the 5% list for ${ev.ticker}`
-          : `${who} sold out of ${ev.ticker} (${fmtShares(ev.shares_before)} shares)`,
+      add("exit", ev.delta === null ? "info" : "notable", ev.ticker, ev.holder_id, who,
         { shares_before: ev.shares_before, pct_before: ev.pct_before, explicit: ev.delta !== null });
     }
 
@@ -272,15 +267,13 @@ function computeFlags(ctx) {
     const sizePoints = pctDelta !== null ? Math.abs(pctDelta) : Math.abs((ofOutstanding || 0) * 100);
     // New holders and exits have their own flags; big_move is for trades by existing holders.
     if ((ev.kind === "buy" || ev.kind === "sell") && sizePoints >= RULES.BIG_MOVE_PCT_POINTS) {
-      add("big_move", sizePoints >= RULES.BIG_MOVE_HIGH_PCT_POINTS ? "high" : "notable", ev.ticker, ev.holder_id,
-        `${who} ${direction(ev.kind) === "buy" ? "bought" : "sold"} ${sizePoints.toFixed(2)}% of ${ev.ticker} in one report`,
+      add("big_move", sizePoints >= RULES.BIG_MOVE_HIGH_PCT_POINTS ? "high" : "notable", ev.ticker, ev.holder_id, who,
         { delta: ev.delta, pct_before: ev.pct_before, pct_after: ev.pct_after, points: Math.round(sizePoints * 100) / 100 });
     }
 
     if (ev.kind === "shuffle" && ev.moved && ev.implied_outstanding &&
         ev.moved / ev.implied_outstanding >= RULES.SHUFFLE_MIN_OF_OUTSTANDING) {
-      add("shuffle", "info", ev.ticker, ev.holder_id,
-        `${who} moved ${fmtShares(ev.moved)} ${ev.ticker} shares between accounts`,
+      add("shuffle", "info", ev.ticker, ev.holder_id, who,
         { moved: ev.moved, of_outstanding: Math.round((ev.moved / ev.implied_outstanding) * 10000) / 100 });
     }
   }
@@ -291,8 +284,7 @@ function computeFlags(ctx) {
     if (streak && isStreakMilestone(streak.length)) {
       const dir = streak.dir;
       const who = ev.holder_name || `holder ${ev.holder_id}`;
-      add(`${dir}_streak`, streak.length >= RULES.STREAK_HIGH ? "high" : "notable", ev.ticker, ev.holder_id,
-        `${who} ${dir === "buy" ? "bought" : "sold"} ${ev.ticker} on ${streak.length} reports in a row`,
+      add(`${dir}_streak`, streak.length >= RULES.STREAK_HIGH ? "high" : "notable", ev.ticker, ev.holder_id, who,
         { length: streak.length, total_delta: streak.total, since: streak.start });
     }
   }
@@ -315,8 +307,7 @@ function computeFlags(ctx) {
   for (const [k, holders] of byTicker) {
     if (holders.size >= RULES.CROWD_MIN_HOLDERS && todayDirs.has(k)) {
       const [ticker, dir] = k.split("|");
-      add(`crowd_${dir}`, "notable", ticker, null,
-        `${holders.size} whales ${dir === "buy" ? "buying" : "selling"} ${ticker} within ${RULES.WINDOW_REPORT_DAYS} reports`,
+      add(`crowd_${dir}`, "notable", ticker, null, "",
         { holders: [...holders.entries()].map(([id, name]) => ({ id, name })) });
     }
   }
@@ -335,8 +326,7 @@ function computeFlags(ctx) {
   const todayHolders = new Set(events.filter((ev) => direction(ev.kind)).map((ev) => ev.holder_id));
   for (const [holderId, info] of byHolder) {
     if (info.tickers.size >= RULES.SPREE_MIN_TICKERS && todayHolders.has(holderId)) {
-      add("spree", "notable", null, holderId,
-        `${info.name || `holder ${holderId}`} moved in ${info.tickers.size} stocks within ${RULES.WINDOW_REPORT_DAYS} reports`,
+      add("spree", "notable", null, holderId, info.name || `holder ${holderId}`,
         { tickers: [...info.tickers].sort() });
     }
   }
