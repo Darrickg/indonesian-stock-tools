@@ -740,8 +740,10 @@ function storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChan
   // Combined totals printed for this owner's block(s) ("Saham Gabungan Per
   // Investor"), distinct values only: duplicated blocks repeat the same total.
   const totals = [...(prev.totals || [])];
+  const parts = [...(prev.parts || [])]; // each distinct total with its own percentages
   if (sharesTotal !== null && sharesTotal !== undefined && !totals.includes(sharesTotal)) {
     totals.push(sharesTotal);
+    parts.push({ total: sharesTotal, pct_owned: pctOwned, pct_change: pctChange });
   }
 
   state.groupHints.set(key, {
@@ -749,6 +751,7 @@ function storeGroupHint(state, ticker, ownerRaw, pctOwned, pctChange, sharesChan
     pct_change: pctChange !== null && pctChange !== undefined ? pctChange : prev.pct_change ?? null,
     shares_change: sharesChange !== null && sharesChange !== undefined ? sharesChange : prev.shares_change ?? null,
     totals,
+    parts,
   });
 }
 
@@ -1457,6 +1460,27 @@ function hasChange(entry) {
   return false;
 }
 
+// The percentage of one holder's group of rows. Normally the report prints one
+// combined total and percentage per holder, sometimes repeated. Sometimes it
+// lists the same holder as separate entries, each with its own combined total
+// and percentage (BFIN, 18 Dec 2026: 7.33% and 43.79%), and then the holder owns
+// the sum. That is only the case when the printed totals add up to the holder's
+// shares and every percentage implies the same number of shares outstanding.
+function groupPct(entries, hint, field) {
+  const parts = ((hint && hint.parts) || []).filter((part) => part.total > 0);
+  const shares = entries.reduce((sum, e) => sum + e.shares_owned, 0);
+  const separate = parts.length > 1
+    && parts.reduce((sum, part) => sum + part.total, 0) === shares
+    && parts.every((part) => part.pct_owned > 0
+      && Math.abs((part.total / part.pct_owned) / (parts[0].total / parts[0].pct_owned) - 1) <= 0.03);
+  if (separate) {
+    return parts.some((part) => part[field] === null || part[field] === undefined)
+      ? null
+      : Math.round(parts.reduce((sum, part) => sum + part[field], 0) * 10000) / 10000;
+  }
+  return pickGroupPct([...entries.map((e) => e[field]), hint ? hint[field] : null]);
+}
+
 function pickGroupPct(values) {
   const present = values.filter((v) => v !== null && v !== undefined);
   if (!present.length) {
@@ -1596,8 +1620,8 @@ function buildPayload(rows, groupHints = new Map()) {
         total = {
           shares_owned: entries.reduce((sum, e) => sum + e.shares_owned, 0),
           shares_change: changes.length ? changes.reduce((a, b) => a + b, 0) : null,
-          pct_owned: pickGroupPct([...entries.map((e) => e.pct_owned), hint ? hint.pct_owned : null]),
-          pct_change: pickGroupPct([...entries.map((e) => e.pct_change), hint ? hint.pct_change : null]),
+          pct_owned: groupPct(entries, hint, "pct_owned"),
+          pct_change: groupPct(entries, hint, "pct_change"),
         };
       }
 
@@ -1763,10 +1787,10 @@ function buildPositions(rows, groupHints = new Map()) {
       change: changes.length ? changes.reduce((a, b) => a + b, 0) : null,
       pct: single
         ? entries[0].pct_owned ?? (hint ? hint.pct_owned ?? null : null)
-        : pickGroupPct([...entries.map((e) => e.pct_owned), hint ? hint.pct_owned : null]),
+        : groupPct(entries, hint, "pct_owned"),
       pct_change: single
         ? entries[0].pct_change ?? (hint ? hint.pct_change ?? null : null)
-        : pickGroupPct([...entries.map((e) => e.pct_change), hint ? hint.pct_change : null]),
+        : groupPct(entries, hint, "pct_change"),
       reported_total: groupTotal(hint),
     });
   }
