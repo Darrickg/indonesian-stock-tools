@@ -230,6 +230,8 @@ details.more > summary { cursor: pointer; color: var(--accent); font-size: 0.88r
 .moves { list-style: none; margin: 0; padding: 0; font-size: 0.84rem; }
 .moves li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem; padding: 3px 0; border-top: 1px solid var(--grid); }
 .moves li:first-child { border-top: 0; }
+.moves .ev-match { flex-basis: 100%; }
+td .ev-match { min-width: 9rem; }
 .mv-who { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .moves.compact li { font-size: 0.82rem; }
 .watch-card { border-left: 4px solid #e0a100; }
