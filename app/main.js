@@ -22,13 +22,18 @@ const PAGES = {
 const ALIASES = { ticker: "stock", holder: "whale", day: "today", flags: "explore", movers: "explore", feed: "today" };
 const LEGACY_PRESET = { flags: "streaks", movers: "accumulating" };
 
+// Browser tab title. The front page keeps the full site title.
+const TAB = { map: "navMap", explore: "navExplore", watchlist: "navWatch", reader: "navReader" };
+function setTitle(text) {
+  document.title = text ? `${text} | Intipaus` : t("docTitle");
+}
+
 function applyStatic() {
   document.documentElement.lang = getLang();
   document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
   document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   document.querySelectorAll("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
   document.querySelectorAll(".lang-btn").forEach((b) => b.classList.toggle("active", b.dataset.lang === getLang()));
-  document.title = t("docTitle");
   themeButton();
 }
 
@@ -46,13 +51,14 @@ let current = 0;
 let opened = "";
 async function route() {
   const id = ++current;
-  const ctx = { isCurrent: () => id === current };
+  const ctx = { isCurrent: () => id === current, setTitle };
   let { parts, params } = parseHash();
   let page = parts[0] || "today";
   let args = parts.slice(1);
   if (LEGACY_PRESET[page]) args = [LEGACY_PRESET[page]];
   page = ALIASES[page] || page;
   if (!PAGES[page]) page = "today";
+  setTitle(TAB[page] ? t(TAB[page]) : page === "stock" && args[0] ? t("docStock", args[0].toUpperCase()) : "");
   // One count per stock or whale opened, not per filter change or language switch.
   const target = `${page}/${args[0] || ""}`;
   if (target !== opened && page === "stock") count("Open stock page");
