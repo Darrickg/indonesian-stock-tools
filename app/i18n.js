@@ -3,6 +3,7 @@ const STRINGS = {
   en: {
     title: "Intipaus",
     docTitle: "Intipaus: daily changes in IDX 5% shareholders",
+    docStock: (tk) => `${tk}, holders above 5%`,
     tagline: "Who owns Indonesia's listed companies, and whose stake changed, every trading day.",
     navToday: "Today", navMap: "Map", navExplore: "Explore", navWatch: "Watchlist", navReader: "Reader",
     readerTitle: "Read a 5% file",
@@ -172,6 +173,7 @@ const STRINGS = {
   id: {
     title: "Intipaus",
     docTitle: "Intipaus: pergerakan pemegang saham di atas 5% BEI",
+    docStock: (tk) => `${tk}, pemegang saham di atas 5%`,
     tagline: "Siapa pemilik emiten di BEI, dan kepemilikan siapa yang berubah, setiap hari bursa.",
     navToday: "Hari ini", navMap: "Peta", navExplore: "Jelajah", navWatch: "Pantauan", navReader: "Baca file",
     readerTitle: "Baca file 5%",
