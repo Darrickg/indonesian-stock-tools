@@ -23,6 +23,7 @@ export async function render(el, args, params, ctx) {
     return;
   }
   const h = data.holder;
+  ctx.setTitle(h.display_name);
   const byTicker = new Map();
   for (const [tk, from, to, shares, pct] of data.positions) {
     if (!byTicker.has(tk)) byTicker.set(tk, []);
