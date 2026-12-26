@@ -349,7 +349,7 @@ details.custody li { padding: 2px 0; }
 .group-list button[aria-pressed="true"] { background: var(--accent-soft); }
 .group-list button:focus-visible { outline: 2px solid var(--accent); }
 .g-title { display: block; font-size: 0.86rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.g-stats { font-size: 0.74rem; }
+.g-stats { display: block; font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .groups-panel .check { margin-top: 0.8rem; }
 .om-heads { display: grid; grid-template-columns: 66% 34%; margin: 1rem 0 0.4rem; font-size: 0.82rem; font-weight: 600; color: var(--muted); }
 .om { position: relative; }

@@ -4,7 +4,7 @@
 
 - **Today**: the latest report told as stories (one per stock or per whale), a treemap of where whales moved, housekeeping changes kept apart, and every change in a filterable table with CSV export.
   When the same number of shares leaves one holder and turns up with another in the same report, the story says so (`app/explain.js`).
-- **Map**: big holders on one side, the companies they own on the other, one line per holding. Companies that share a holder form groups (conglomerates); replay the map on any report day.
+- **Map**: big holders on one side, the companies they own on the other, one line per holding. Start from a list of the holders with several companies; replay the map on any report day.
 - **Explore**: stakes that grew or shrank, clusters, streaks, new whales, exits, free-float squeeze (whales holding 80%+), custody moves (possible pledges) and a ranking by growing stakes.
 - **Stock and whale pages**: concentration against the 15% free-float rule and the 92.5% HSC line, ownership over time, custodian accounts, holdings timeline, activity calendar, co-holders, every name a holder was reported under.
 - **Watchlist**: star stocks and whales (kept in your browser).
