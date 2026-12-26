@@ -98,6 +98,7 @@ export async function render(el, args, params, ctx) {
   el.innerHTML = `
     <div class="page-head"><h1>${esc(t("mapTitle"))}</h1></div>
     ${sum ? `<p class="day-sum">${sum}</p>` : ""}
+    <button type="button" class="btn map-jump">${esc(t("mapPick"))}</button>
     <div class="map-layout">
       <aside class="card groups-panel">
         <h2>${esc(t("mapList"))}<span class="count">${several.length}</span></h2>
@@ -117,13 +118,17 @@ export async function render(el, args, params, ctx) {
           ${cut && !listView ? `<p class="help">${esc(t("mapCut", pic.companies.size))}</p>` : ""}
           <label class="slider"><span>${esc(t("asOf"))} <strong class="num" id="as-of-label">${esc(fmtDate(date))}</strong></span>
             <input type="range" id="as-of" min="0" max="${m.dates.length - 1}" value="${dateIdx}" aria-label="${esc(t("asOf"))}"></label>
-          <div id="graph">${pic ? "" : emptyBox(t("mapNoData"))}</div>
+          <div id="graph">${pic ? "" : emptyBox(t(ftype === "h" ? "mapNoHolder" : "mapNoData"))}</div>
         </section>
         <section class="card" id="node-info" aria-live="polite"></section>
       </div>
     </div>`;
 
-  // Controls.
+  // Controls. On a phone the list sits below the map, so a button leads to it.
+  el.querySelector(".map-jump").addEventListener("click", () => {
+    el.querySelector(".groups-panel").scrollIntoView({ block: "start" });
+    el.querySelector("#list-filter").focus({ preventScroll: true });
+  });
   const slider = el.querySelector("#as-of");
   slider.addEventListener("input", () => { el.querySelector("#as-of-label").textContent = fmtDate(m.dates[Number(slider.value)]); });
   slider.addEventListener("change", () => go({ f: focus, d: m.dates[Number(slider.value)] === m.latest ? null : m.dates[Number(slider.value)] }));
